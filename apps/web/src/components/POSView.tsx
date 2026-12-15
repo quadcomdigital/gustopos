@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Plus, Minus, Trash2, User, ShoppingCart, ChefHat, ChevronDown, X, ArrowRight, Search, Receipt, Printer, Check, MapPin, MoveRight, GitMerge, Send, Lock } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { buildComponentNameById, buildModifierOptionNameById } from '../lib/catalog-names';
+import { planGhostRemoval } from '../lib/ghost-removal';
 import { sortPosMenuAlphabetically, usesAlphabeticalPosOrder } from '../lib/pos-menu-order';
 import { isOpenPriceItem } from '../lib/open-price';
 import { useAppStore } from '../store/app-store';
@@ -118,6 +119,7 @@ export default function POSView({
   const removeFromPosCart = useAppStore((s) => s.removeFromPosCart);
   const clearPosCart = useAppStore((s) => s.clearPosCart);
   const removePosCartItems = useAppStore((s) => s.removePosCartItems);
+  const removeCartItemsForContext = useAppStore((s) => s.removeCartItemsForContext);
   const setCartContext = useAppStore((s) => s.setCartContext);
   const relocateCart = useAppStore((s) => s.relocateCart);
   const prepItems = useAppStore((s) => s.prepItems);
@@ -176,6 +178,8 @@ export default function POSView({
   // Cambio modalità in attesa di conferma (c'è un conto agganciato con articoli
   // non inviati nel carrello): niente switch silenziosi.
   const [pendingModeSwitch, setPendingModeSwitch] = useState<'dine_in' | 'takeaway' | 'delivery' | null>(null);
+  // Tap sul modo già attivo con un conto agganciato: conferma "nuovo conto".
+  const [pendingNewConto, setPendingNewConto] = useState<'takeaway' | 'delivery' | null>(null);
   const [relocateMode, setRelocateMode] = useState<TableRelocateMode | null>(null);
   const [relocateSourceTableId, setRelocateSourceTableId] = useState('');
 
@@ -351,6 +355,22 @@ export default function POSView({
   }, [pinnedOrder, data.orders]);
   const orderClosed = pinnedOrder !== null && !data.orders.some((order) => order.id === pinnedOrder.id);
 
+  // Riepilogo del conto agganciato per la conferma "nuovo conto": label,
+  // ticket, articoli e totale arrivano dall'ordine live, non dal carrello.
+  const pinnedContoSummary = useMemo(() => {
+    if (!orderContext) return null;
+    const live = data.orders.find((order) => order.id === orderContext.id);
+    return {
+      label:
+        orderContext.customerName ||
+        orderContext.ticketNumber ||
+        (orderContext.orderType === 'delivery' ? 'Consegna' : 'Asporto'),
+      ticketNumber: orderContext.ticketNumber,
+      itemCount: live?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0,
+      total: live?.total ?? 0,
+    };
+  }, [orderContext, data.orders]);
+
   // The open conto is the source of truth while it exists: derive the mode from
   // it during render so the cart binds on the first paint (no effect race).
   const effectiveOrderMode = orderContext ? orderContext.orderType : orderMode;
@@ -358,10 +378,21 @@ export default function POSView({
 
   // Deep link `?order=`: consumato una sola volta, poi l'aggancio è nello store
   // e l'URL viene ripulito (un id morto in URL era la causa dei salti).
+  // `handledDeepLinkRef` rende il consumo davvero one-shot: se l'URL non è
+  // ancora stato ripulito, cambiare conto non deve ri-agganciare quello vecchio
+  // (l'effect ripartirebbe al cambio di `pinnedOrder` e ripristinerebbe anche
+  // il cliente precedente). Si azzera solo quando il parametro sparisce, così
+  // un futuro deep link con lo stesso id funziona di nuovo.
+  const handledDeepLinkRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!initialOrderId) return;
+    if (!initialOrderId) {
+      handledDeepLinkRef.current = null;
+      return;
+    }
+    if (handledDeepLinkRef.current === initialOrderId) return;
     const order = data.orders.find((entry) => entry.id === initialOrderId);
     if (!order) return;
+    handledDeepLinkRef.current = initialOrderId;
     if (pinnedOrder?.id !== order.id) {
       applyPosContextAction(
         { type: 'pinOrder', order: { id: order.id, orderType: order.orderType, table: order.table ?? null } },
@@ -372,20 +403,42 @@ export default function POSView({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the URL once
   }, [initialOrderId, data.orders, pinnedOrder?.id]);
 
+  // Azzera i dati del conto asporto/delivery ancora da inviare. Quando si slega
+  // il conto o se ne inizia uno nuovo, il cliente precedente non deve restare
+  // precompilato: creerebbe un doppione o farebbe partire l'ordine sul conto
+  // sbagliato. Riaprendo un conto esistente i dati vengono ricaricati da lì.
+  const resetContoDraft = React.useCallback(() => {
+    setSelectedCustomerId('');
+    setTakeawayCustomerName('');
+    setTakeawayCustomerPhone('');
+    setPickupEta('');
+    setDeliveryAddress('');
+    setDeliveryCourierName('');
+    setDeliveryCourierPhone('');
+    setDeliveryFee('0');
+    setCustomerAddresses([]);
+  }, []);
+
   // Libera l'aggancio (conto chiuso): torna in sala sull'ultimo tavolo reale.
   const releasePinnedOrder = React.useCallback(() => {
     onOrderContextChange?.(null);
     // Slega il conto e rientra in sala sull'ultimo tavolo reale, in un'unica
     // transizione (niente modalità "mezzo slacciata").
     applyPosContextAction({ type: 'switchMode', mode: 'dine_in' }, data.tables);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- dipende solo dall'aggancio corrente
-  }, [applyPosContextAction, onOrderContextChange, data.tables]);
+    resetContoDraft();
+  }, [applyPosContextAction, onOrderContextChange, data.tables, resetContoDraft]);
 
   // Un cambio di modalità esplicito lascia il conto agganciato — ma mai in
   // silenzio: con articoli non inviati nel carrello serve una conferma, perché
   // il carrello è keyed per contesto.
   const handleSelectMode = (mode: 'dine_in' | 'takeaway' | 'delivery') => {
-    if (mode === effectiveOrderMode) return;
+    if (mode === effectiveOrderMode) {
+      // Tap sul modo già attivo: se c'è un conto asporto/delivery agganciato
+      // l'operatore sta chiedendo un conto NUOVO (quello attuale resta aperto
+      // in Mappa Tavoli). Senza conto non c'è nulla da sbloccare.
+      if (orderContext && mode !== 'dine_in') setPendingNewConto(mode);
+      return;
+    }
     const leavingConto = Boolean(orderContext);
     if (leavingConto && posCart.length > 0) {
       setPendingModeSwitch(mode);
@@ -395,20 +448,37 @@ export default function POSView({
   };
 
   const applyModeSwitch = (mode: 'dine_in' | 'takeaway' | 'delivery') => {
+    const leavingConto = Boolean(orderContext);
     if (orderContext) onOrderContextChange?.(null);
     // Un solo scrittore: slega il conto, imposta la modalità e — in uscita dalla
     // sala — azzera la selezione; in rientro ripristina l'ultimo tavolo reale.
     applyPosContextAction({ type: 'switchMode', mode }, data.tables);
+    // Tornando in sala i campi asporto/delivery non servono più: se restassero
+    // valorizzati, il prossimo asporto partirebbe col cliente precedente.
+    if (leavingConto && mode === 'dine_in') resetContoDraft();
+  };
+
+  // Sblocca il conto agganciato e apre un asporto/delivery nuovo e vuoto.
+  // Il conto precedente NON viene chiuso: resta in Mappa Tavoli con i suoi
+  // articoli (anche quelli non ancora inviati, che restano nel suo carrello).
+  const startNewConto = (mode: 'takeaway' | 'delivery') => {
+    // Un deep link ancora in URL (es. appena inviato un conto) non deve
+    // ri-agganciare il conto appena lasciato quando l'effect rivaluta.
+    if (initialOrderId) handledDeepLinkRef.current = initialOrderId;
+    onOrderContextChange?.(null);
+    applyPosContextAction({ type: 'switchMode', mode }, data.tables);
+    resetContoDraft();
+    setShowCustomerDetailsModal(false);
   };
 
   React.useEffect(() => {
     if (!orderContext) return;
-    // L'aggancio allinea modalità e tavolo in una transizione sola (idempotente
-    // se sono già coerenti: `pinOrder` ricalcola gli stessi valori).
-    applyPosContextAction(
-      { type: 'pinOrder', order: { id: orderContext.id, orderType: orderContext.orderType, table: orderContext.table ?? null } },
-      data.tables,
-    );
+    // Qui NON si ri-pinna il conto. `pinOrder` è già l'unico scrittore di
+    // modalità/tavolo/conto, ma questo effect parte anche nel render in cui
+    // arriva un deep link `?order=`: in quel momento `orderContext` è ancora
+    // il conto precedente e ri-pinnarlo sovrascriverebbe la selezione appena
+    // fatta (tutti i conti si riaprivano sullo stesso). Questo effect serve
+    // solo a caricare i dati del conto già agganciato.
     if (orderContext.customerId) setSelectedCustomerId(orderContext.customerId);
     setTakeawayCustomerName(orderContext.customerName ?? '');
     setTakeawayCustomerPhone(orderContext.customerPhone ?? '');
@@ -426,6 +496,18 @@ export default function POSView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- bind once per conto id
   }, [orderContext?.id]);
+
+  // I campi asporto/delivery sono stato locale del POS, ma il conto può essere
+  // slegato anche da fuori (mode picker della shell, selezione tavolo, conto
+  // chiuso). Senza questo reset resterebbero precompilati col cliente del conto
+  // precedente: il prossimo asporto partirebbe sul cliente sbagliato.
+  const previousPinnedOrderIdRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const currentId = orderContext?.id ?? null;
+    const previousId = previousPinnedOrderIdRef.current;
+    previousPinnedOrderIdRef.current = currentId;
+    if (previousId && !currentId) resetContoDraft();
+  }, [orderContext?.id, resetContoDraft]);
 
   // Fetch customer addresses when customer is selected for delivery
   useEffect(() => {
@@ -770,12 +852,24 @@ export default function POSView({
     })),
     [sortedPosCart, skipKitchenById, openPriceMenuItemIds],
   );
-  const handleGhostExternalRemoval = React.useCallback(() => {
-    clearPosCart();
-    setSkipKitchenById(new Set());
+  const handleGhostExternalRemoval = React.useCallback((cartItemIds?: string[]) => {
+    if (cartItemIds && cartItemIds.length > 0) {
+      // Rimuove SOLO le righe della bozza risolta: eventuali righe aggiunte
+      // dopo restano nel carrello e vengono risincronizzate.
+      removePosCartItems(cartItemIds);
+      setSkipKitchenById((current) => {
+        if (current.size === 0) return current;
+        const next = new Set(current);
+        cartItemIds.forEach((id) => next.delete(id));
+        return next;
+      });
+    } else {
+      clearPosCart();
+      setSkipKitchenById(new Set());
+    }
     setShowCartMobile(false);
-    setActionError('La bozza è stata chiusa dalla cassa: il carrello è stato svuotato');
-  }, [clearPosCart]);
+    setActionError('La bozza è stata chiusa dalla cassa: il carrello è stato aggiornato');
+  }, [clearPosCart, removePosCartItems]);
   const ghostSync = useGhostOrderSync({
     enabled: ghostOrdersEnabled,
     active:
@@ -789,42 +883,68 @@ export default function POSView({
   });
   const ghostOrderRemoval = useAppStore((s) => s.ghostOrderRemoval);
   const ghostCommitInFlightRef = React.useRef(false);
-  const committedGhostIdsRef = React.useRef<Set<string>>(new Set());
 
   // Another operator committed/discarded the draft: never let the owner resend
-  // the same cart. The event is only acted on when it targets OUR ghost.
+  // the same cart. The event is acted on when it targets OUR ghost (binding or
+  // owner identity), and removes only the lines that were in that draft.
   useEffect(() => {
     if (!ghostOrderRemoval) return;
-    if (committedGhostIdsRef.current.has(ghostOrderRemoval.id)) {
-      committedGhostIdsRef.current.delete(ghostOrderRemoval.id);
-      return;
-    }
-    if (ghostSync.ghostOrderId !== ghostOrderRemoval.id) return;
-    // Our own send flow already owns the cart/messages; the server event can
-    // arrive before the HTTP response.
-    if (ghostCommitInFlightRef.current) {
-      useAppStore.setState({ ghostOrderRemoval: null });
-      return;
-    }
-    // Consume the event so it cannot be re-applied on a later render.
+    const plan = planGhostRemoval(ghostOrderRemoval, {
+      boundGhostId: ghostSync.ghostOrderId,
+      currentStaffId,
+    });
+    // Consuma sempre l'evento: un remount non deve riapplicarlo più tardi con
+    // un binding locale diverso (o nullo).
     useAppStore.setState({ ghostOrderRemoval: null });
-    ghostSync.reset();
+    if (!plan.applies) return;
+    // Un evento può riguardare un altro tavolo dello stesso operatore (es. bozza
+    // committata dalla cassa mentre il POS è su un altro conto): in quel caso
+    // aggiorniamo solo il carrello salvato di quel contesto e NON resettiamo il
+    // binding del carrello attualmente aperto.
+    const targetsCurrentCart =
+      !plan.contextKey || plan.contextKey === cartContextKey;
+    if (targetsCurrentCart) ghostSync.reset();
+    if (plan.mode === 'remove') {
+      if (plan.contextKey) {
+        removeCartItemsForContext(plan.contextKey, plan.cartItemIds);
+      } else {
+        removePosCartItems(plan.cartItemIds);
+      }
+      if (targetsCurrentCart) {
+        setSkipKitchenById((current) => {
+          if (current.size === 0) return current;
+          const next = new Set(current);
+          plan.cartItemIds.forEach((id) => next.delete(id));
+          return next;
+        });
+      }
+    } else {
+      clearPosCart();
+      setSkipKitchenById(new Set());
+    }
+    if (!targetsCurrentCart) return;
+    setShowCartMobile(false);
+    // Il flusso di invio locale gestisce già i propri messaggi: l'evento socket
+    // può arrivare prima della risposta HTTP e non deve sovrascriverli. La
+    // rimozione mirata, invece, deve avvenire comunque.
+    if (ghostCommitInFlightRef.current) return;
     if (ghostOrderRemoval.reason === 'committed') {
-      clearPosCart();
-      setSkipKitchenById(new Set());
-      setShowCartMobile(false);
       setActionSuccess('Bozza inviata dalla cassa');
-      return;
+    } else if (ghostOrderRemoval.reason === 'discarded') {
+      setActionError('Bozza scartata dalla cassa: il carrello è stato aggiornato');
+    } else {
+      setActionError('Il tavolo della bozza è cambiato: verifica il carrello');
     }
-    if (ghostOrderRemoval.reason === 'discarded') {
-      clearPosCart();
-      setSkipKitchenById(new Set());
-      setShowCartMobile(false);
-      setActionError('Bozza scartata dalla cassa: il carrello è stato svuotato');
-      return;
-    }
-    setActionError('Il tavolo della bozza è cambiato: verifica il carrello');
-  }, [ghostOrderRemoval, ghostSync.ghostOrderId, ghostSync.reset, clearPosCart]);
+  }, [
+    ghostOrderRemoval,
+    ghostSync.ghostOrderId,
+    ghostSync.reset,
+    currentStaffId,
+    cartContextKey,
+    removeCartItemsForContext,
+    removePosCartItems,
+    clearPosCart,
+  ]);
 
   // ─── Ghosts of OTHER waiters on the selected table ─────────────────────
   // The operator's own draft is already the visible cart; this strip surfaces
@@ -1053,8 +1173,7 @@ export default function POSView({
         const sentCartItemIds = ghostItems.map((item) => item.cartItemId);
         ghostCommitInFlightRef.current = true;
         try {
-          const committed = await ghostSync.commit({ expectedTotal: cartTotal, print: true });
-          committedGhostIdsRef.current.add(committed.ghostOrderId);
+          await ghostSync.commit({ expectedTotal: cartTotal, print: true });
         } finally {
           ghostCommitInFlightRef.current = false;
         }
@@ -1318,29 +1437,40 @@ export default function POSView({
 
           {/* Takeaway / delivery details trigger (form lives in one modal for all viewports) */}
           {effectiveOrderMode !== 'dine_in' && (
-            <button
-              type="button"
-              onClick={() => setShowCustomerDetailsModal(true)}
-              className={cn(
-                'w-full flex items-center justify-between gap-3 min-h-[52px] px-4 py-3 rounded-xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1',
-                customerDetailsNeedsAttention ? 'border-danger/50 bg-danger/5 hover:border-danger' : 'border-border bg-white hover:border-accent',
-              )}
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <span className={cn('w-9 h-9 rounded-full flex items-center justify-center shrink-0', customerDetailsNeedsAttention ? 'bg-danger/10 text-danger' : 'bg-accent/10 text-accent')}>
-                  {customerDetailsNeedsAttention ? <MapPin size={17} /> : <User size={17} />}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-[10px] font-bold uppercase tracking-widest text-text-muted">
-                    {effectiveOrderMode === 'delivery' ? 'Dati consegna' : 'Dati asporto'}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowCustomerDetailsModal(true)}
+                className={cn(
+                  'w-full flex items-center justify-between gap-3 min-h-[52px] px-4 py-3 rounded-xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1',
+                  customerDetailsNeedsAttention ? 'border-danger/50 bg-danger/5 hover:border-danger' : 'border-border bg-white hover:border-accent',
+                )}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <span className={cn('w-9 h-9 rounded-full flex items-center justify-center shrink-0', customerDetailsNeedsAttention ? 'bg-danger/10 text-danger' : 'bg-accent/10 text-accent')}>
+                    {customerDetailsNeedsAttention ? <MapPin size={17} /> : <User size={17} />}
                   </span>
-                  <span className="block text-sm font-bold text-primary truncate">{customerDetailsSummary}</span>
+                  <span className="min-w-0">
+                    <span className="block text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                      {effectiveOrderMode === 'delivery' ? 'Dati consegna' : 'Dati asporto'}
+                    </span>
+                    <span className="block text-sm font-bold text-primary truncate">{customerDetailsSummary}</span>
+                  </span>
                 </span>
-              </span>
-              <span className={cn('shrink-0 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider', customerDetailsNeedsAttention ? 'text-danger' : 'text-accent')}>
-                {customerDetailsNeedsAttention ? 'Completa' : customerDetailsConfigured ? <><Check size={14} /> Modifica</> : 'Aggiungi'}
-              </span>
-            </button>
+                <span className={cn('shrink-0 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider', customerDetailsNeedsAttention ? 'text-danger' : 'text-accent')}>
+                  {customerDetailsNeedsAttention ? 'Completa' : customerDetailsConfigured ? <><Check size={14} /> Modifica</> : 'Aggiungi'}
+                </span>
+              </button>
+              {contextMatchesMode && (
+                <button
+                  type="button"
+                  onClick={() => setPendingNewConto(effectiveOrderMode)}
+                  className="w-full min-h-[44px] rounded-xl border border-dashed border-accent/50 px-4 py-2.5 text-[10px] font-bold uppercase tracking-wider text-accent hover:bg-accent/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
+                >
+                  + {effectiveOrderMode === 'delivery' ? 'Nuovo delivery' : 'Nuovo asporto'}
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -1434,28 +1564,40 @@ export default function POSView({
               <ChevronDown size={14} className="absolute right-3 text-accent pointer-events-none" />
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => setShowCustomerDetailsModal(true)}
-              className={cn(
-                'flex items-center gap-3 min-w-0 max-w-[min(20rem,30vw)] min-h-[52px] px-3 py-2 rounded-xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1',
-                customerDetailsNeedsAttention ? 'border-danger/50 bg-danger/5 hover:border-danger' : 'border-border bg-white hover:border-accent',
-              )}
-              aria-label={effectiveOrderMode === 'delivery' ? 'Apri dati consegna' : 'Apri dati asporto'}
-            >
-              <span className={cn('w-9 h-9 rounded-full flex items-center justify-center shrink-0', customerDetailsNeedsAttention ? 'bg-danger/10 text-danger' : 'bg-accent/10 text-accent')}>
-                {customerDetailsNeedsAttention ? <MapPin size={17} /> : <User size={17} />}
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[10px] font-bold uppercase tracking-widest text-text-muted">
-                  {effectiveOrderMode === 'delivery' ? 'Dati consegna' : 'Dati asporto'}
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setShowCustomerDetailsModal(true)}
+                className={cn(
+                  'flex items-center gap-3 min-w-0 max-w-[min(20rem,30vw)] min-h-[52px] px-3 py-2 rounded-xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1',
+                  customerDetailsNeedsAttention ? 'border-danger/50 bg-danger/5 hover:border-danger' : 'border-border bg-white hover:border-accent',
+                )}
+                aria-label={effectiveOrderMode === 'delivery' ? 'Apri dati consegna' : 'Apri dati asporto'}
+              >
+                <span className={cn('w-9 h-9 rounded-full flex items-center justify-center shrink-0', customerDetailsNeedsAttention ? 'bg-danger/10 text-danger' : 'bg-accent/10 text-accent')}>
+                  {customerDetailsNeedsAttention ? <MapPin size={17} /> : <User size={17} />}
                 </span>
-                <span className="block max-w-52 truncate text-sm font-bold text-primary">{customerDetailsSummary}</span>
-              </span>
-              <span className={cn('ml-auto shrink-0 text-[10px] font-bold uppercase tracking-wider', customerDetailsNeedsAttention ? 'text-danger' : 'text-accent')}>
-                {customerDetailsNeedsAttention ? 'Completa' : customerDetailsConfigured ? 'Modifica' : 'Aggiungi'}
-              </span>
-            </button>
+                <span className="min-w-0">
+                  <span className="block text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                    {effectiveOrderMode === 'delivery' ? 'Dati consegna' : 'Dati asporto'}
+                  </span>
+                  <span className="block max-w-52 truncate text-sm font-bold text-primary">{customerDetailsSummary}</span>
+                </span>
+                <span className={cn('ml-auto shrink-0 text-[10px] font-bold uppercase tracking-wider', customerDetailsNeedsAttention ? 'text-danger' : 'text-accent')}>
+                  {customerDetailsNeedsAttention ? 'Completa' : customerDetailsConfigured ? 'Modifica' : 'Aggiungi'}
+                </span>
+              </button>
+              {contextMatchesMode && (
+                <button
+                  type="button"
+                  onClick={() => setPendingNewConto(effectiveOrderMode)}
+                  title={`Inizia un nuovo ${effectiveOrderMode === 'delivery' ? 'delivery' : 'asporto'} (il conto attuale resta aperto in Mappa Tavoli)`}
+                  className="shrink-0 min-h-[52px] px-3 rounded-xl border border-dashed border-accent/50 text-[10px] font-bold uppercase tracking-wider text-accent hover:bg-accent/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
+                >
+                  + Nuovo
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -2318,6 +2460,25 @@ export default function POSView({
         confirmLabel="Scarta"
         onConfirm={() => { void handleDiscardExternalGhost(); }}
         onCancel={() => setExternalGhostDiscard(null)}
+      />
+
+      {/* ============ NUOVO ASPORTO / DELIVERY CON CONTO AGGANCIATO ============ */}
+      <ConfirmDialog
+        open={pendingNewConto !== null}
+        title="Conto già aperto"
+        message={
+          pinnedContoSummary
+            ? `${pinnedContoSummary.label}${pinnedContoSummary.ticketNumber ? ` · ${pinnedContoSummary.ticketNumber}` : ''} · ${pinnedContoSummary.itemCount} art. · ${formatCurrency(pinnedContoSummary.total)}. Il conto resta aperto in Mappa Tavoli.${posCart.length > 0 ? ` ${posCart.length} articoli non inviati restano nel carrello di questo conto e non verranno inviati.` : ''}`
+            : ''
+        }
+        confirmLabel={pendingNewConto === 'delivery' ? 'Nuovo delivery' : 'Nuovo asporto'}
+        cancelLabel="Continua questo conto"
+        onConfirm={() => {
+          const mode = pendingNewConto;
+          setPendingNewConto(null);
+          if (mode) startNewConto(mode);
+        }}
+        onCancel={() => setPendingNewConto(null)}
       />
 
       {/* ============ MODE SWITCH CONFIRM (lock) ============ */}

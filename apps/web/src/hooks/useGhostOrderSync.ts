@@ -15,8 +15,9 @@ interface GhostOrderSyncOptions {
   tableId: string | null;
   items: GhostOrderItem[];
   /** Called when a conflict reveals the draft was closed elsewhere while the
-   *  socket was unavailable (committed/discarded by the cashier). */
-  onExternalRemoval?: () => void;
+   *  socket was unavailable (committed/discarded by the cashier). Receives the
+   *  ids of the synced cart lines, so the POS can remove only those. */
+  onExternalRemoval?: (cartItemIds?: string[]) => void;
 }
 
 interface GhostOrderSyncResult {
@@ -64,6 +65,11 @@ export function useGhostOrderSync({
   const suppressRef = useRef(false);
   const inFlightPromiseRef = useRef<Promise<void> | null>(null);
   const generationRef = useRef(0);
+  // Ultimo snapshot inviato al server: serve ai fallback senza socket, dove
+  // l'evento di rimozione non è arrivato e dobbiamo comunicare al POS quali
+  // righe togliere. Non viene azzerato da reset(): il fallback fa
+  // reset + callback e ha bisogno degli ids.
+  const syncedCartItemIdsRef = useRef<string[]>([]);
   const onExternalRemovalRef = useRef(onExternalRemoval);
   onExternalRemovalRef.current = onExternalRemoval;
 
@@ -128,8 +134,11 @@ export function useGhostOrderSync({
       (ghost) => ghost.id === ghostOrderId && ghost.status === 'open',
     );
     if (stillOpen) return;
+    // Cattura gli ids PRIMA di reset(): il binding locale sparisce ma le righe
+    // da rimuovere dal carrello sono ancora quelle dell'ultimo sync.
+    const ids = [...syncedCartItemIdsRef.current];
     reset();
-    onExternalRemovalRef.current?.();
+    onExternalRemovalRef.current?.(ids);
   }, [ghostOrderId, ghostOrders, reset]);
 
   const syncNow = useCallback(async (): Promise<void> => {
@@ -163,6 +172,7 @@ export function useGhostOrderSync({
           });
           if (generation !== generationRef.current) return;
           applyGhost(created);
+          syncedCartItemIdsRef.current = snapshot.map((item) => item.cartItemId);
           // A concurrent tab may have created the same draft first; make the
           // local cart win for this waiter by applying one full patch.
           if (JSON.stringify(created.items) !== JSON.stringify(snapshot)) {
@@ -170,7 +180,10 @@ export function useGhostOrderSync({
               expectedVersion: created.version,
               items: snapshot,
             });
-            if (generation === generationRef.current) applyGhost(patched);
+            if (generation === generationRef.current) {
+              applyGhost(patched);
+              syncedCartItemIdsRef.current = snapshot.map((item) => item.cartItemId);
+            }
           }
           return;
         }
@@ -179,7 +192,10 @@ export function useGhostOrderSync({
           expectedVersion: ghostRef.current.version,
           items: snapshot,
         });
-        if (generation === generationRef.current) applyGhost(patched);
+        if (generation === generationRef.current) {
+          applyGhost(patched);
+          syncedCartItemIdsRef.current = snapshot.map((item) => item.cartItemId);
+        }
       } catch (error) {
         setState('error');
         const message = error instanceof Error ? error.message : '';
@@ -192,8 +208,11 @@ export function useGhostOrderSync({
             (ghost) => ghost.id === ghostRef.current.id && ghost.status === 'open',
           );
           if (!stillOpen && ghostRef.current.id) {
+            // Stessa regola del fallback: gli ids vanno catturati prima di
+            // perdere il binding locale.
+            const ids = [...syncedCartItemIdsRef.current];
             applyGhost(null);
-            onExternalRemovalRef.current?.();
+            onExternalRemovalRef.current?.(ids);
           }
         } else if (/changed/i.test(message)) {
           // A version conflict on a still-open draft: fetch the canonical
@@ -262,6 +281,9 @@ export function useGhostOrderSync({
       suppressRef.current = false;
       throw new Error('Il carrello è vuoto');
     }
+    // Il commit invia lo snapshot finale: è l'insieme di righe che, in caso di
+    // conflitto "already committed", il POS deve rimuovere.
+    syncedCartItemIdsRef.current = snapshot.map((item) => item.cartItemId);
 
     try {
       let ghostId = ghostRef.current.id;
@@ -292,8 +314,9 @@ export function useGhostOrderSync({
             (ghost) => ghost.id === ghostId && ghost.status === 'open',
           );
           if (!stillOpen) {
+            const ids = [...syncedCartItemIdsRef.current];
             applyGhost(null);
-            onExternalRemovalRef.current?.();
+            onExternalRemovalRef.current?.(ids);
           } else {
             adoptCanonicalVersion();
           }

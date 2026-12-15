@@ -210,6 +210,8 @@ import {
   updateBomItem as updateBomItemRequest,
   deleteBomItem as deleteBomItemRequest,
   refreshSession,
+  accessTokenNeedsRefresh,
+  getRefreshToken,
   refundPayment as refundPaymentRequest,
   resetAdminStaffPin,
   setAdminStaffActiveState,
@@ -595,7 +597,16 @@ function attachSocketListeners(set: StoreSet, get: () => AppState) {
     }
     set((state: AppState) =>
       state.data
-        ? { data: { ...state.data, orders: [...state.data.orders, newOrder] } }
+        ? {
+            data: {
+              ...state.data,
+              // Uno stesso `order:new` può arrivare due volte (reconnect,
+              // emitter duplicato): un doppione gonfierebbe
+              // `alreadyOrderedTotal` e farebbe risultare il carrello già
+              // pagato due volte.
+              orders: [...state.data.orders.filter((o) => o.id !== newOrder.id), newOrder],
+            },
+          }
         : state,
     );
   });
@@ -703,6 +714,14 @@ function attachSocketListeners(set: StoreSet, get: () => AppState) {
         id: payload.id,
         reason: payload.reason,
         ...(payload.orderId ? { orderId: payload.orderId } : {}),
+        ...(payload.ownerStaffId ? { ownerStaffId: payload.ownerStaffId } : {}),
+        ...(payload.tableId ? { tableId: payload.tableId } : {}),
+        ...(payload.tableNumber ? { tableNumber: payload.tableNumber } : {}),
+        // Un array vuoto significa "payload legacy": il POS deve cadere nel
+        // fallback (svuota solo se è la bozza agganciata).
+        ...(payload.cartItemIds && payload.cartItemIds.length > 0
+          ? { cartItemIds: payload.cartItemIds }
+          : {}),
         at: Date.now(),
       },
     }));
@@ -921,7 +940,16 @@ interface AppState {
   // Presenza POS per tenant (socket): quale postazione sta lavorando su quale
   // tavolo. Effimera, arriva dal gateway e serve alla mappa tavoli.
   posPresence: PosPresenceEntry[];
-  ghostOrderRemoval: { id: string; reason: string; orderId?: string; at: number } | null;
+  ghostOrderRemoval: {
+    id: string;
+    reason: string;
+    orderId?: string;
+    ownerStaffId?: string;
+    tableId?: string;
+    tableNumber?: string;
+    cartItemIds?: string[];
+    at: number;
+  } | null;
   posOrderMode: 'dine_in' | 'takeaway' | 'delivery';
   // Conto aperto a cui la postazione è agganciata. Vive nello store e NON è
   // derivato da `data.orders`: se l'ordine viene chiuso/annullato lo snapshot
@@ -1080,6 +1108,8 @@ interface AppState {
   removeFromPosCart: (cartItemId: string) => void;
   clearPosCart: () => void;
   removePosCartItems: (cartItemIds: string[]) => void;
+  /** Rimuove righe da un contesto carrello anche se non è quello attivo. */
+  removeCartItemsForContext: (contextKey: string, cartItemIds: string[]) => void;
   setCartContext: (key: string) => void;
   relocateCart: (sourceKey: string, targetKey: string) => void;
   // Atomically set the selected table (id + number). `virtual` marks the hidden
@@ -1699,8 +1729,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     try {
       if (!hasAuthSession()) return;
 
-      const refreshed = await refreshSession();
-      if (!refreshed) {
+      let currentUser = getStoredUser();
+      if (!currentUser) {
+        clearAuthSession();
         disconnectSocket();
         set({
           ...invalidateReservationsCache(),
@@ -1719,8 +1750,43 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         return;
       }
 
+      // Refresh only when the access token is actually close to expiry. The
+      // old 30-second unconditional refresh rotated the single refresh token
+      // under every open tab/PWA; a losing tab then got a 401 and cleared the
+      // session mid-order. Normal API calls already refresh on demand (401).
+      if (accessTokenNeedsRefresh()) {
+        const refreshed = await refreshSession();
+        if (!refreshed) {
+          const latestUser = getStoredUser();
+          const latestRefresh = getRefreshToken();
+          // Another tab may have rotated the session while this refresh was
+          // in flight; its new tokens are authoritative.
+          if (latestUser && latestRefresh) {
+            currentUser = latestUser;
+          } else {
+            disconnectSocket();
+            set({
+              ...invalidateReservationsCache(),
+              ...invalidateDeliveryCache(),
+              ...invalidatePurchasingCache(),
+              ...invalidateShiftsCache(),
+              currentUser: null,
+              tenantContext: null,
+              enabledModules: [],
+              courseRoundsConfig: defaultCourseRoundsConfig,
+              courseRoundsModuleEnabled: false,
+              permissions: [],
+              data: null,
+              loading: false,
+            });
+            return;
+          }
+        } else {
+          currentUser = getStoredUser();
+        }
+      }
+
       const previousModules = get().enabledModules;
-      const currentUser = getStoredUser();
       const normalizedModules = normalizeEnabledModules(currentUser?.enabledModules ?? []);
       const activeModules = new Set(normalizedModules);
       const courseRoundsState = await loadCourseRoundsState(normalizedModules);
@@ -2083,6 +2149,23 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         newCartStore[state.cartContextKey] = newPosCart;
       }
       return { posCart: newPosCart, cartStore: newCartStore };
+    });
+  },
+
+  removeCartItemsForContext: (contextKey, cartItemIds) => {
+    if (!contextKey || cartItemIds.length === 0) return;
+    const ids = new Set(cartItemIds);
+    set((state) => {
+      const base = state.cartContextKey === contextKey
+        ? state.posCart
+        : (state.cartStore[contextKey] ?? []);
+      const filtered = base.filter((item) => !ids.has(item.cartItemId));
+      const newCartStore = { ...state.cartStore };
+      if (filtered.length === 0) delete newCartStore[contextKey];
+      else newCartStore[contextKey] = filtered;
+      return state.cartContextKey === contextKey
+        ? { cartStore: newCartStore, posCart: filtered }
+        : { cartStore: newCartStore };
     });
   },
 

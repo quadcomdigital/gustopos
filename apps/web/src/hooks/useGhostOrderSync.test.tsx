@@ -95,4 +95,27 @@ describe('useGhostOrderSync reconciliation', () => {
     expect(onExternalRemoval).not.toHaveBeenCalled();
     expect(result.current.ghostOrderId).toBe('ghost-1');
   });
+
+  it('passa gli ids del carrello sincronizzato al fallback di rimozione', async () => {
+    const onExternalRemoval = vi.fn();
+    const { result } = renderHook(() =>
+      useGhostOrderSync({
+        enabled: true,
+        active: true,
+        tableId: 'table-1',
+        items: ITEMS,
+        onExternalRemoval,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.ghostOrderId).toBe('ghost-1'));
+
+    act(() => {
+      h.store.setState({ ghostOrders: [] });
+    });
+
+    // Solo le righe della bozza: il POS non deve svuotare tutto il carrello.
+    await waitFor(() => expect(onExternalRemoval).toHaveBeenCalledWith(['cart-1']));
+    expect(result.current.ghostOrderId).toBeNull();
+  });
 });

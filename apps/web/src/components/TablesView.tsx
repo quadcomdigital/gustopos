@@ -3,6 +3,7 @@ import {
   AppData,
   GhostOrder,
   SelfOrderSessionRotateResponse,
+  groupOpenConti,
   hasTenantOverride,
   formatCurrency,
 } from '@gustopos/shared';
@@ -171,62 +172,9 @@ export default function TablesView({
   }, [orderedTables, activeZone]);
 
   // Open takeaway/delivery "conti", grouped by their virtual table so multiple
-  // sends (added items) collapse into a single card. Ordered by least-advanced
-  // status first, then oldest, matching the kitchen "work remaining" view.
-  const openConti = useMemo(() => {
-    const statusRank: Record<string, number> = { pending: 0, preparing: 1, ready: 2, served: 3 };
-    const byKey = new Map<string, {
-      key: string;
-      orderType: 'takeaway' | 'delivery';
-      orderId: string;
-      label: string;
-      ticketNumber?: string;
-      total: number;
-      itemCount: number;
-      status: string;
-      timestamp: string;
-    }>();
-
-    for (const order of data.orders) {
-      if (order.orderType !== 'takeaway' && order.orderType !== 'delivery') continue;
-      if (order.status === 'paid' || order.status === 'cancelled') continue;
-      const key = order.table ?? order.id;
-      const existing = byKey.get(key);
-      const orderStatus = order.status as string;
-      if (!existing) {
-        byKey.set(key, {
-          key,
-          orderType: order.orderType,
-          orderId: order.id,
-          label: order.customerName || order.ticketNumber || (order.orderType === 'takeaway' ? 'Asporto' : 'Consegna'),
-          ticketNumber: order.ticketNumber,
-          total: order.total,
-          itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0),
-          status: orderStatus,
-          timestamp: order.timestamp,
-        });
-        continue;
-      }
-      existing.total += order.total;
-      existing.itemCount += order.items.reduce((sum, item) => sum + item.quantity, 0);
-      existing.status = (statusRank[orderStatus] ?? 0) < (statusRank[existing.status] ?? 0) ? orderStatus : existing.status;
-      if (order.timestamp < existing.timestamp) {
-        existing.timestamp = order.timestamp;
-        existing.orderId = order.id;
-        existing.label = order.customerName || existing.label;
-      }
-    }
-
-    const all = [...byKey.values()];
-    return {
-      takeaway: all
-        .filter((conto) => conto.orderType === 'takeaway')
-        .sort((a, b) => (statusRank[a.status] ?? 0) - (statusRank[b.status] ?? 0) || a.timestamp.localeCompare(b.timestamp)),
-      delivery: all
-        .filter((conto) => conto.orderType === 'delivery')
-        .sort((a, b) => (statusRank[a.status] ?? 0) - (statusRank[b.status] ?? 0) || a.timestamp.localeCompare(b.timestamp)),
-    };
-  }, [data.orders]);
+  // sends (added items) collapse into a single card. Regole condivise con API
+  // e POS (`groupOpenConti`), così mappa e cassa non divergono.
+  const openConti = useMemo(() => groupOpenConti(data.orders), [data.orders]);
 
 
   const handleRotateSelfOrderQr = async (tableId: string) => {

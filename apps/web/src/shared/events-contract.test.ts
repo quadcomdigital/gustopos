@@ -81,6 +81,33 @@ describe('socket event contract (Epic 7)', () => {
     expect(parseSocketEventPayload(socketEvents.inventoryUpdate, { not: 'array' })).toBeNull();
   });
 
+  it('validates ghost_order:removed legacy and enriched payloads', () => {
+    const legacy = parseSocketEventPayload(socketEvents.ghostOrderRemoved, {
+      id: 'ghost-1',
+      reason: 'committed',
+    });
+    expect(legacy).toEqual({ id: 'ghost-1', reason: 'committed' });
+
+    const enriched = {
+      id: 'ghost-2',
+      reason: 'discarded',
+      orderId: 'order-1',
+      ownerStaffId: 'staff-1',
+      tableId: 'table-1',
+      tableNumber: '7',
+      cartItemIds: ['cart-1', 'cart-2'],
+    };
+    expect(parseSocketEventPayload(socketEvents.ghostOrderRemoved, enriched)).toEqual(enriched);
+    // IDs non stringa non possono arrivare al client (verrebbero filtrati male).
+    expect(
+      parseSocketEventPayload(socketEvents.ghostOrderRemoved, {
+        id: 'ghost-3',
+        reason: 'committed',
+        cartItemIds: [1],
+      }),
+    ).toBeNull();
+  });
+
   it('validates bridge:removed payload', () => {
     expect(parseSocketEventPayload(socketEvents.bridgeRemoved, { id: 'b1' })).toEqual({ id: 'b1' });
     expect(parseSocketEventPayload(socketEvents.bridgeRemoved, {})).toBeNull();

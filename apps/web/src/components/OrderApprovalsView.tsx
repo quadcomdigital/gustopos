@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { GroupOrderReviewQueueEntry } from '@gustopos/shared';
-import { fetchOrderDrafts, reviewOrderDraft } from '../shared/api/client';
+import { fetchOrderDrafts, reviewOrderDraft, verifyOrderDraftPayment } from '../shared/api/client';
 
 function formatEuro(value: number): string {
   return new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(value);
+}
+
+function formatPickup(iso?: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('it-IT', {
+    timeZone: 'Europe/Rome',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
 }
 
 const REFRESH_MS = 20_000;
@@ -41,6 +55,7 @@ export default function OrderApprovalsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [payingId, setPayingId] = useState('');
   const [rejectingId, setRejectingId] = useState('');
   const [rejectReason, setRejectReason] = useState('');
 
@@ -73,6 +88,19 @@ export default function OrderApprovalsView() {
       setError(decisionError instanceof Error ? decisionError.message : 'Operazione non riuscita');
     } finally {
       setBusyId('');
+    }
+  };
+
+  const verifyPayment = async (orderId: string) => {
+    setPayingId(orderId);
+    setError('');
+    try {
+      await verifyOrderDraftPayment(orderId);
+      await load();
+    } catch (paymentError) {
+      setError(paymentError instanceof Error ? paymentError.message : 'Verifica pagamento non riuscita');
+    } finally {
+      setPayingId('');
     }
   };
 
@@ -117,6 +145,7 @@ export default function OrderApprovalsView() {
             const grouped = groupByParticipant(entry);
             const busy = busyId === entry.order.id;
             const isGroupOrder = entry.source === 'group_order';
+            const paymentPending = entry.source === 'takeaway' && entry.order.paymentStatus === 'unpaid';
             return (
               <section key={entry.order.id} className="rounded-xl border border-border bg-white p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -127,6 +156,11 @@ export default function OrderApprovalsView() {
                       {entry.order.customerName ? ` · ${entry.order.customerName}` : ''}
                       {entry.order.customerPhone ? ` · ${entry.order.customerPhone}` : ''}
                     </p>
+                    {formatPickup(entry.order.scheduledFor) && (
+                      <p className="mt-1 text-xs font-semibold text-text-muted">
+                        Ritiro: <span className="text-secondary">{formatPickup(entry.order.scheduledFor)}</span>
+                      </p>
+                    )}
                   </div>
                   <strong className="tabular-nums">{formatEuro(entry.order.total)}</strong>
                 </div>
@@ -177,6 +211,27 @@ export default function OrderApprovalsView() {
                   )}
                 </div>
 
+                {entry.source === 'takeaway' && entry.order.paymentStatus !== 'not_required' && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg px-3 py-2">
+                    <p className="text-xs font-semibold">
+                      Pagamento Flatpay:{' '}
+                      <span className={entry.order.paymentStatus === 'paid' ? 'text-emerald-700' : 'text-amber-700'}>
+                        {entry.order.paymentStatus === 'paid' ? 'verificato' : 'da verificare'}
+                      </span>
+                    </p>
+                    {entry.order.paymentStatus !== 'paid' && (
+                      <button
+                        type="button"
+                        disabled={payingId === entry.order.id}
+                        onClick={() => void verifyPayment(entry.order.id)}
+                        className="min-h-[36px] rounded border border-border px-3 text-[10px] font-bold uppercase tracking-widest disabled:opacity-50"
+                      >
+                        {payingId === entry.order.id ? 'Verifico…' : 'Segna pagamento completato'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {entry.order.notes && (
                   <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                     <span className="font-bold uppercase tracking-widest">Nota ordine</span> · {entry.order.notes}
@@ -225,11 +280,12 @@ export default function OrderApprovalsView() {
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || paymentPending}
                       onClick={() => void decide(entry.order.id, 'approve')}
+                      title={paymentPending ? 'Verifica prima il pagamento Flatpay' : undefined}
                       className="min-h-[44px] flex-1 rounded-lg bg-emerald-600 text-xs font-bold uppercase tracking-widest text-white disabled:opacity-50"
                     >
-                      {busy ? 'Invio…' : 'Approva e stampa'}
+                      {busy ? 'Invio…' : paymentPending ? 'Pagamento da verificare' : 'Approva e stampa'}
                     </button>
                   </div>
                 )}
