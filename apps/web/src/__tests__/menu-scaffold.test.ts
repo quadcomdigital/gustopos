@@ -4,6 +4,7 @@ import {
   DefaultMenuShell,
   resolveCartAffordance,
   resolveCartDrawer,
+  resolveKeepCartOpenOnSuccess,
   resolveMenuScaffold,
   resolveModifierSheet,
   resolveScaffoldBrand,
@@ -22,18 +23,21 @@ function config(overrides: Partial<PublicMenuModuleConfig> = {}): PublicMenuModu
     currency: 'EUR',
     accentColor: '#0f172a',
     categoryOrder: [],
+    categoryLabels: {},
     hiddenCategoryIds: [],
     hiddenItemIds: [],
     featuredItemIds: [],
     soldOutItemIds: [],
     itemDescriptions: {},
+    itemMedia: {},
+    categoryMedia: {},
     sections: [
       { id: 'hero', enabled: true, order: 0 },
       { id: 'categories_nav', enabled: true, order: 1 },
       { id: 'item_grid', enabled: true, order: 2 },
       { id: 'footer_note', enabled: false, order: 3 },
     ],
-    content: {},
+    content: { promoHidden: false, hours: [] },
     ...overrides,
   };
 }
@@ -84,7 +88,7 @@ describe('scaffold brand registry', () => {
     const brand = resolveScaffoldBrand('franks');
     expect(brand).not.toBeNull();
     expect(brand?.accent).toBe('#fbda1b');
-    expect(brand?.ink).toBe('#0b0b0c');
+    expect(brand?.ink).toBe('#11110f');
     expect(brand?.logoUrl).toBeTruthy();
   });
 
@@ -98,8 +102,8 @@ describe('scaffold brand registry', () => {
     expect(brand.name).toBe('Franks');
     expect(brand.isCodeBrand).toBe(true);
     expect(brand.accent).toBe('#fbda1b');
-    expect(brand.ink).toBe('#0b0b0c');
-    expect(brand.pageBg).toBe('#f7f7f4');
+    expect(brand.ink).toBe('#11110f');
+    expect(brand.pageBg).toBe('#f4f1e7');
     expect(brand.logoUrl).toBeTruthy();
     // Yellow is fill-only: the text-on-accent pair must stay readable.
     expect(readableOn(brand.accent)).toBe('#0b0b0c');
@@ -120,6 +124,16 @@ describe('scaffold brand registry', () => {
     expect(resolveCartDrawer(null)).toBeNull();
     expect(resolveModifierSheet('franks')).not.toBeNull();
     expect(resolveModifierSheet(null)).toBeNull();
+  });
+
+  it('keeps the cart open on success only for scaffolds that own the panel', () => {
+    // Franks' cart drawer renders its own success panel, so the page must
+    // not close the sheet right after the order lands.
+    expect(resolveKeepCartOpenOnSuccess('franks')).toBe(true);
+    // Base behaviour everywhere else: close and let tracking take over.
+    expect(resolveKeepCartOpenOnSuccess('does-not-exist')).toBe(false);
+    expect(resolveKeepCartOpenOnSuccess(null)).toBe(false);
+    expect(resolveKeepCartOpenOnSuccess(undefined)).toBe(false);
   });
 });
 

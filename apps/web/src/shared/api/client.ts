@@ -134,6 +134,9 @@ import {
   publicFunnelEventRequestSchema,
   publicFunnelEventResponseSchema,
   publicTakeawayTrackingResponseSchema,
+  publicTakeawayPickupSlotsResponseSchema,
+  publicTakeawayConfigSchema,
+  orderPaymentVerificationResponseSchema,
   groupOrderCreateSessionRequestSchema,
   groupOrderCreateSessionResponseSchema,
   groupOrderJoinSessionRequestSchema,
@@ -307,6 +310,8 @@ import {
   type PublicFunnelEventRequest,
   type PublicFunnelEventResponse,
   type PublicTakeawayTrackingResponse,
+  type PublicTakeawayPickupSlotsResponse,
+  type PublicTakeawayConfig,
   type GroupOrderCreateSessionRequest,
   type GroupOrderCreateSessionResponse,
   type GroupOrderJoinSessionRequest,
@@ -438,8 +443,29 @@ export function getAccessToken(): string | null {
   return localStorage.getItem(ACCESS_TOKEN_KEY);
 }
 
-function getRefreshToken(): string | null {
+export function getRefreshToken(): string | null {
   return localStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
+/**
+ * True when the access token is missing, malformed or inside its refresh
+ * window. Used by the periodic session sync so it does not rotate the refresh
+ * token on every poll (which logged out other tabs).
+ */
+export function accessTokenNeedsRefresh(bufferSeconds = 120): boolean {
+  const token = getAccessToken();
+  if (!token) return true;
+  try {
+    const payloadPart = token.split('.')[1];
+    if (!payloadPart) return true;
+    const normalized = payloadPart.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    if (typeof payload.exp !== 'number') return true;
+    return payload.exp * 1000 - Date.now() <= bufferSeconds * 1000;
+  } catch {
+    return true;
+  }
 }
 
 export function getStoredUser(): Staff | null {
@@ -694,6 +720,12 @@ export async function refreshSession(): Promise<boolean> {
       });
 
       if (response.status === 401 || response.status === 403) {
+        // Another tab/PWA may have won the refresh race and rotated the token
+        // we sent. Never wipe the newer session it just persisted.
+        const latest = getRefreshToken();
+        if (latest && latest !== refreshToken && getAccessToken()) {
+          return true;
+        }
         // Refresh token rejected: the session is genuinely over.
         clearAuthSession();
         return false;
@@ -2692,6 +2724,31 @@ export async function createPublicSelfOrder(tenantSlug: string, payload: SelfOrd
   return readJson(response, selfOrderCreateResponseSchema);
 }
 
+export async function getPublicTakeawayPickupSlots(
+  tenantSlug: string,
+): Promise<PublicTakeawayPickupSlotsResponse> {
+  const response = await fetch(
+    `${API_URL}/api/public/${encodeURIComponent(tenantSlug)}/takeaway/pickup-slots`,
+  );
+  return readJson(response, publicTakeawayPickupSlotsResponseSchema);
+}
+
+export async function fetchPublicTakeawayConfig(): Promise<{ config: PublicTakeawayConfig }> {
+  const response = await authorizedFetch(`${API_URL}/api/takeaway/config`);
+  return readJson(response, z.object({ config: publicTakeawayConfigSchema }));
+}
+
+export async function updatePublicTakeawayConfig(
+  payload: Partial<PublicTakeawayConfig>,
+): Promise<{ config: PublicTakeawayConfig }> {
+  const response = await authorizedFetch(`${API_URL}/api/takeaway/config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return readJson(response, z.object({ config: publicTakeawayConfigSchema }));
+}
+
 export async function createPublicTakeawayOrder(
   tenantSlug: string,
   payload: PublicTakeawayCreateRequest,
@@ -2839,6 +2896,18 @@ export async function reviewOrderDraft(
     body: JSON.stringify(payload),
   });
   return readJson(response, orderDraftReviewResponseSchema);
+}
+
+export async function verifyOrderDraftPayment(
+  orderId: string,
+  reference?: string,
+): Promise<{ order: Order }> {
+  const response = await authorizedFetch(`${API_URL}/api/order-drafts/${encodeURIComponent(orderId)}/payment-verified`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reference: reference?.trim() || undefined }),
+  });
+  return readJson(response, orderPaymentVerificationResponseSchema);
 }
 
 export async function registerConsumer(tenantSlug: string, payload: ConsumerRegisterRequest): Promise<ConsumerAuthResponse> {

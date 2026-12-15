@@ -1,8 +1,8 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Minus, Plus, ShoppingBag } from 'lucide-react';
 import type { CartCustomerForm, CheckoutStep, MenuAppearance, PublicCartLine, TakeawayConfig } from '../types';
 import type { CartAuthForm } from '../types';
-import { formatDatetimeLocal } from '../lib/display';
+import { formatPickupEta } from '../lib/display';
 import { removedLabel } from '../lib/customization';
 
 /**
@@ -95,6 +95,7 @@ export function CartLine({
   formatPrice,
   optionNameById,
   ingredientNameById,
+  imageUrl,
   onIncrement,
   onDecrement,
   onRemove,
@@ -105,6 +106,8 @@ export function CartLine({
   formatPrice: (value: number) => string;
   optionNameById: Map<string, string>;
   ingredientNameById: Map<string, string>;
+  /** Optional dish photo supplied by the shell; the gradient is the fallback. */
+  imageUrl?: string;
   onIncrement: (id: string) => void;
   onDecrement: (id: string) => void;
   onRemove: (id: string) => void;
@@ -115,13 +118,22 @@ export function CartLine({
       className="flex gap-3 rounded-xl border p-3"
       style={{ borderColor: appearance.border, backgroundColor: appearance.surface }}
     >
-      <div
-        className="h-14 w-14 flex-shrink-0 rounded-lg border"
-        style={{
-          borderColor: appearance.border,
-          backgroundImage: `linear-gradient(135deg, ${appearance.accentSoft}, ${appearance.surface})`,
-        }}
-      />
+      {imageUrl ? (
+        <img
+          src={imageUrl}
+          alt=""
+          className="h-14 w-14 flex-shrink-0 rounded-lg border object-cover"
+          style={{ borderColor: appearance.border }}
+        />
+      ) : (
+        <div
+          className="h-14 w-14 flex-shrink-0 rounded-lg border"
+          style={{
+            borderColor: appearance.border,
+            backgroundImage: `linear-gradient(135deg, ${appearance.accentSoft}, ${appearance.surface})`,
+          }}
+        />
+      )}
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex items-start justify-between gap-3">
           <h4 className="truncate text-sm font-bold" style={{ color: appearance.ink }}>
@@ -337,10 +349,13 @@ export function CustomerFields({
   customer,
   takeawayConfig,
   appearance,
+  pickupControl,
 }: {
   customer: CartCustomerForm;
   takeawayConfig: TakeawayConfig;
   appearance: MenuAppearance;
+  /** Scaffold-specific pickup picker; the generic native input is the fallback. */
+  pickupControl?: ReactNode;
 }) {
   return (
     <div className="space-y-2">
@@ -361,13 +376,15 @@ export function CustomerFields({
         className="min-h-[44px] w-full rounded border px-3 text-sm outline-none focus:ring-2"
         style={inputStyle(appearance)}
       />
-      <input
-        type="datetime-local"
-        value={customer.pickupEta}
-        onChange={(event) => customer.setPickupEta(event.target.value)}
-        className="min-h-[44px] w-full rounded border px-3 text-sm outline-none focus:ring-2"
-        style={inputStyle(appearance)}
-      />
+      {pickupControl ?? (
+        <input
+          type="datetime-local"
+          value={customer.pickupEta}
+          onChange={(event) => customer.setPickupEta(event.target.value)}
+          className="min-h-[44px] w-full rounded border px-3 text-sm outline-none focus:ring-2"
+          style={inputStyle(appearance)}
+        />
+      )}
       {takeawayConfig.allowNotes && (
         <textarea
           value={customer.notes}
@@ -401,7 +418,7 @@ export function ConfirmSummary({
     <div className="space-y-1 rounded border p-3" style={{ borderColor: appearance.border, backgroundColor: appearance.surface }}>
       {row('Cliente:', customer.name || '-')}
       {row('Telefono:', customer.phone || '-')}
-      {row('Ritiro:', customer.pickupEta ? formatDatetimeLocal(customer.pickupEta) : '-')}
+      {row('Ritiro:', customer.pickupEta ? formatPickupEta(customer.pickupEta) : '-')}
       {row('Note:', customer.notes || '-')}
     </div>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { MenuItemAdmin, MenuSectionId, PublicMenuTenantEditable } from '@gustopos/shared';
 import { Check, Eye, EyeOff, Flame, Star } from 'lucide-react';
 import {
@@ -7,6 +7,32 @@ import {
   fetchPublicMenuConfig,
   updatePublicMenuConfig,
 } from '../shared/api/client';
+
+type MenuContent = NonNullable<PublicMenuTenantEditable['content']>;
+type MenuMedia = NonNullable<PublicMenuTenantEditable['itemMedia']>;
+type MediaEntry = MenuMedia[string];
+type ContentTextKey =
+  | 'tagline'
+  | 'footerNote'
+  | 'ctaLabel'
+  | 'heroKicker'
+  | 'heroTitle'
+  | 'heroSubtitle'
+  | 'heroBadge'
+  | 'menuTitle'
+  | 'menuSubtitle'
+  | 'promoKicker'
+  | 'promoTitle'
+  | 'promoPrice'
+  | 'promoNote'
+  | 'hoursNote'
+  | 'address'
+  | 'phone'
+  | 'email'
+  | 'mapsUrl'
+  | 'instagramUrl'
+  | 'facebookUrl'
+  | 'allergenNote';
 
 const PRESET_OPTIONS: Array<{ value: PublicMenuTenantEditable['preset']; label: string }> = [
   { value: 'minimal_elegant', label: 'Minimal elegante' },
@@ -23,17 +49,164 @@ const SECTION_LABELS: Record<MenuSectionId, string> = {
 };
 
 const DESCRIPTION_MAX = 200;
+const HOURS_MAX = 8;
 
 /** Adds/removes an id from a toggle list, preserving the original order. */
 function toggleId(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((entry) => entry !== id) : [...list, id];
 }
 
+/** Drops half-filled media rows (e.g. alt typed before a URL) before saving. */
+function sanitizeMedia(map: MenuMedia): MenuMedia {
+  const result: MenuMedia = {};
+  for (const [id, entry] of Object.entries(map)) {
+    const url = entry.url.trim();
+    if (!url) continue;
+    result[id] = {
+      url,
+      ...(entry.alt?.trim() ? { alt: entry.alt.trim() } : {}),
+      ...(entry.position?.trim() ? { position: entry.position.trim() } : {}),
+      ...(entry.badge?.trim() ? { badge: entry.badge.trim() } : {}),
+    };
+  }
+  return result;
+}
+
+/** Edits one media field; clearing the URL removes the whole entry. */
+function setMediaField(
+  setter: Dispatch<SetStateAction<MenuMedia>>,
+  id: string,
+  field: keyof MediaEntry,
+  value: string,
+) {
+  setter((current) => {
+    const next = { ...current };
+    if (field === 'url') {
+      if (!value.trim()) delete next[id];
+      else next[id] = { ...(next[id] ?? { url: '' }), url: value.trim() };
+      return next;
+    }
+    const entry: MediaEntry = { ...(next[id] ?? { url: '' }) };
+    if (field === 'alt') entry.alt = value || undefined;
+    if (field === 'position') entry.position = value || undefined;
+    if (field === 'badge') entry.badge = value || undefined;
+    next[id] = entry;
+    return next;
+  });
+}
+
+function removeMedia(setter: Dispatch<SetStateAction<MenuMedia>>, id: string) {
+  setter((current) => {
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
+}
+
+function TextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  maxLength,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  maxLength?: number;
+}) {
+  return (
+    <label className="space-y-1 text-xs font-bold uppercase tracking-wider text-text-muted">
+      {label}
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        className="w-full min-h-[44px] px-3 rounded-lg border border-border text-sm"
+      />
+    </label>
+  );
+}
+
+function MediaThumb({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [url]);
+  if (failed) return null;
+  return (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="h-12 w-12 rounded border border-border object-cover"
+    />
+  );
+}
+
+function MediaFields({
+  title,
+  entry,
+  onChange,
+  onClear,
+}: {
+  title: string;
+  entry: MediaEntry | undefined;
+  onChange: (field: keyof MediaEntry, value: string) => void;
+  onClear: () => void;
+}) {
+  const hasMedia = Boolean(entry?.url || entry?.alt || entry?.position || entry?.badge);
+  return (
+    <div className="mt-2 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{title}</p>
+        {hasMedia && (
+          <button
+            type="button"
+            onClick={onClear}
+            className="min-h-[44px] px-1 text-[10px] font-bold uppercase text-danger"
+          >
+            Rimuovi media
+          </button>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <TextField
+          label="URL"
+          value={entry?.url ?? ''}
+          onChange={(value) => onChange('url', value)}
+          placeholder="https://…"
+        />
+        <TextField
+          label="Testo alt"
+          value={entry?.alt ?? ''}
+          onChange={(value) => onChange('alt', value)}
+          placeholder="Descrizione immagine"
+        />
+        <TextField
+          label="Posizione"
+          value={entry?.position ?? ''}
+          onChange={(value) => onChange('position', value)}
+          placeholder="50% 50%"
+        />
+        <TextField
+          label="Badge"
+          value={entry?.badge ?? ''}
+          onChange={(value) => onChange('badge', value)}
+          placeholder="Novità"
+        />
+      </div>
+      {entry?.url && <MediaThumb url={entry.url} />}
+    </div>
+  );
+}
+
 /**
  * Tenant-facing editor for the public digital menu. It can only touch the
- * whitelisted subset (branding, tagline, sections) plus per-dish merchandising
- * (featured / sold out / hidden / short description); structural fields are
- * superadmin-only and are preserved server-side on save.
+ * whitelisted subset (branding, content, sections) plus per-dish merchandising
+ * (featured / sold out / hidden / short description / media); structural fields
+ * are superadmin-only and are preserved server-side on save.
  */
 export default function PublicMenuDesignEditor() {
   const [loading, setLoading] = useState(true);
@@ -47,12 +220,16 @@ export default function PublicMenuDesignEditor() {
     currency: 'EUR',
     accentColor: '#0f172a',
   });
+  const [content, setContent] = useState<MenuContent>({ hours: [], promoHidden: false });
   const [sections, setSections] = useState<Array<{ id: MenuSectionId; enabled: boolean; order: number }>>([]);
   const [items, setItems] = useState<MenuItemAdmin[]>([]);
   const [featuredItemIds, setFeaturedItemIds] = useState<string[]>([]);
   const [soldOutItemIds, setSoldOutItemIds] = useState<string[]>([]);
   const [hiddenItemIds, setHiddenItemIds] = useState<string[]>([]);
   const [itemDescriptions, setItemDescriptions] = useState<Record<string, string>>({});
+  const [itemMedia, setItemMedia] = useState<MenuMedia>({});
+  const [categoryMedia, setCategoryMedia] = useState<MenuMedia>({});
+  const [categoryLabels, setCategoryLabels] = useState<Record<string, string>>({});
   const [itemQuery, setItemQuery] = useState('');
 
   useEffect(() => {
@@ -70,11 +247,15 @@ export default function PublicMenuDesignEditor() {
           accentColor: config.accentColor,
           content: config.content,
         });
+        setContent(config.content);
         setSections(config.sections);
         setFeaturedItemIds(config.featuredItemIds);
         setSoldOutItemIds(config.soldOutItemIds);
         setHiddenItemIds(config.hiddenItemIds);
         setItemDescriptions(config.itemDescriptions);
+        setItemMedia(config.itemMedia);
+        setCategoryMedia(config.categoryMedia);
+        setCategoryLabels(config.categoryLabels);
         setItems(menuItems);
         setError('');
       })
@@ -94,13 +275,21 @@ export default function PublicMenuDesignEditor() {
         soldOutItemIds,
         hiddenItemIds,
         itemDescriptions,
+        content,
+        categoryLabels,
+        itemMedia: sanitizeMedia(itemMedia),
+        categoryMedia: sanitizeMedia(categoryMedia),
       });
       setDraft((current) => ({ ...current, ...config }));
+      setContent(config.content);
       setSections(config.sections);
       setFeaturedItemIds(config.featuredItemIds);
       setSoldOutItemIds(config.soldOutItemIds);
       setHiddenItemIds(config.hiddenItemIds);
       setItemDescriptions(config.itemDescriptions);
+      setItemMedia(config.itemMedia);
+      setCategoryMedia(config.categoryMedia);
+      setCategoryLabels(config.categoryLabels);
       setSuccess('Menu digitale aggiornato');
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Salvataggio non riuscito');
@@ -125,6 +314,29 @@ export default function PublicMenuDesignEditor() {
     });
   };
 
+  const setContentText = (key: ContentTextKey, value: string) => {
+    setContent((current) => ({ ...current, [key]: value || undefined }));
+  };
+
+  const updateHour = (index: number, field: 'label' | 'value', value: string) => {
+    setContent((current) => ({
+      ...current,
+      hours: (current.hours ?? []).map((row, position) => (position === index ? { ...row, [field]: value } : row)),
+    }));
+  };
+
+  const addHour = () => {
+    setContent((current) =>
+      (current.hours ?? []).length >= HOURS_MAX
+        ? current
+        : { ...current, hours: [...(current.hours ?? []), { label: '', value: '' }] },
+    );
+  };
+
+  const removeHour = (index: number) => {
+    setContent((current) => ({ ...current, hours: (current.hours ?? []).filter((_, position) => position !== index) }));
+  };
+
   /** Items grouped by category name, following the catalogue order. */
   const groupedItems = useMemo(() => {
     const query = itemQuery.trim().toLowerCase();
@@ -139,6 +351,16 @@ export default function PublicMenuDesignEditor() {
     }
     return [...buckets.entries()];
   }, [items, itemQuery]);
+
+  /** One row per category, keyed by categoryId when present. */
+  const categoryOptions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const item of items) {
+      const key = item.categoryId?.trim() || item.category.trim();
+      if (key && !byKey.has(key)) byKey.set(key, item.category);
+    }
+    return [...byKey.entries()].map(([id, name]) => ({ id, name }));
+  }, [items]);
 
   if (loading) {
     return <p className="text-sm text-text-muted">Caricamento design menu…</p>;
@@ -255,6 +477,136 @@ export default function PublicMenuDesignEditor() {
         </div>
       </div>
 
+      <div className="space-y-2">
+        <p className="text-xs font-bold uppercase tracking-wider text-text-muted">Nomi categorie</p>
+        <p className="text-xs text-text-muted">Solo presentazione: il nome nel POS resta invariato.</p>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {categoryOptions.map((category) => (
+            <TextField
+              key={category.id}
+              label={category.name}
+              value={categoryLabels[category.id] ?? ''}
+              onChange={(value) =>
+                setCategoryLabels((current) => {
+                  const next = { ...current };
+                  if (value.trim()) next[category.id] = value;
+                  else delete next[category.id];
+                  return next;
+                })
+              }
+              placeholder={category.name}
+              maxLength={40}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <p className="text-xs font-bold uppercase tracking-wider text-text-muted">Testi</p>
+        <div className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Intestazione (hero)</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <TextField label="Soprattitolo" value={content.heroKicker ?? ''} onChange={(value) => setContentText('heroKicker', value)} maxLength={80} />
+            <TextField label="Titolo" value={content.heroTitle ?? ''} onChange={(value) => setContentText('heroTitle', value)} maxLength={120} />
+            <TextField label="Sottotitolo" value={content.heroSubtitle ?? ''} onChange={(value) => setContentText('heroSubtitle', value)} maxLength={240} />
+            <TextField label="Badge" value={content.heroBadge ?? ''} onChange={(value) => setContentText('heroBadge', value)} maxLength={60} />
+            <TextField label="Etichetta pulsante" value={content.ctaLabel ?? ''} onChange={(value) => setContentText('ctaLabel', value)} maxLength={40} />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Titoli menu</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <TextField label="Titolo menu" value={content.menuTitle ?? ''} onChange={(value) => setContentText('menuTitle', value)} maxLength={80} />
+            <TextField label="Sottotitolo menu" value={content.menuSubtitle ?? ''} onChange={(value) => setContentText('menuSubtitle', value)} maxLength={180} />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Promozione</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <TextField label="Soprattitolo promo" value={content.promoKicker ?? ''} onChange={(value) => setContentText('promoKicker', value)} maxLength={80} />
+            <TextField label="Titolo promo" value={content.promoTitle ?? ''} onChange={(value) => setContentText('promoTitle', value)} maxLength={120} />
+            <TextField label="Prezzo promo" value={content.promoPrice ?? ''} onChange={(value) => setContentText('promoPrice', value)} maxLength={24} />
+            <TextField label="Nota promo" value={content.promoNote ?? ''} onChange={(value) => setContentText('promoNote', value)} maxLength={160} />
+          </div>
+          <label className="flex min-h-[44px] items-center gap-2 text-sm font-semibold text-secondary">
+            <input
+              type="checkbox"
+              checked={content.promoHidden}
+              onChange={(event) => setContent((current) => ({ ...current, promoHidden: event.target.checked }))}
+              className="h-5 w-5 rounded border-border"
+            />
+            Nascondi promozione
+          </label>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Piè di pagina</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <TextField label="Tagline" value={content.tagline ?? ''} onChange={(value) => setContentText('tagline', value)} maxLength={160} />
+            <TextField label="Nota a piè di pagina" value={content.footerNote ?? ''} onChange={(value) => setContentText('footerNote', value)} maxLength={240} />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Contatti</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <TextField label="Indirizzo" value={content.address ?? ''} onChange={(value) => setContentText('address', value)} maxLength={160} />
+            <TextField label="Telefono" value={content.phone ?? ''} onChange={(value) => setContentText('phone', value)} placeholder="+39 …" maxLength={40} />
+            <TextField label="Email" value={content.email ?? ''} onChange={(value) => setContentText('email', value)} placeholder="ciao@…" maxLength={120} />
+            <TextField label="Link mappa" value={content.mapsUrl ?? ''} onChange={(value) => setContentText('mapsUrl', value)} placeholder="https://maps.google.com/…" maxLength={2048} />
+            <TextField label="Instagram" value={content.instagramUrl ?? ''} onChange={(value) => setContentText('instagramUrl', value)} placeholder="https://instagram.com/…" maxLength={2048} />
+            <TextField label="Facebook" value={content.facebookUrl ?? ''} onChange={(value) => setContentText('facebookUrl', value)} placeholder="https://facebook.com/…" maxLength={2048} />
+            <TextField label="Nota allergeni" value={content.allergenNote ?? ''} onChange={(value) => setContentText('allergenNote', value)} maxLength={200} />
+            <TextField label="Nota orari" value={content.hoursNote ?? ''} onChange={(value) => setContentText('hoursNote', value)} placeholder="Aperti tutti i giorni tranne…" maxLength={120} />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Orari di apertura</p>
+            <button
+              type="button"
+              onClick={addHour}
+              disabled={(content.hours ?? []).length >= HOURS_MAX}
+              className="min-h-[44px] px-3 rounded-lg border border-border text-xs font-bold text-secondary disabled:opacity-50"
+            >
+              + Aggiungi orario
+            </button>
+          </div>
+          <div className="max-h-[16rem] space-y-2 overflow-y-auto rounded-lg border border-border p-3">
+            {(content.hours ?? []).length === 0 && (
+              <p className="py-2 text-center text-xs text-text-muted">Nessun orario configurato.</p>
+            )}
+            {(content.hours ?? []).map((row, index) => (
+              <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                <TextField
+                  label="Giorno"
+                  value={row.label}
+                  onChange={(value) => updateHour(index, 'label', value)}
+                  maxLength={40}
+                />
+                <TextField
+                  label="Orario"
+                  value={row.value}
+                  onChange={(value) => updateHour(index, 'value', value)}
+                  maxLength={40}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeHour(index)}
+                  aria-label="Rimuovi orario"
+                  className="min-h-[44px] px-3 rounded-lg border border-border text-xs font-bold text-danger"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
       <div className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <p className="text-xs font-bold uppercase tracking-wider text-text-muted">Piatti</p>
@@ -315,9 +667,35 @@ export default function PublicMenuDesignEditor() {
                       placeholder="Descrizione breve (opzionale)"
                       className="mt-2 w-full min-h-[40px] px-3 rounded-lg border border-border text-sm"
                     />
+                    <MediaFields
+                      title="Media piatto"
+                      entry={itemMedia[item.id]}
+                      onChange={(field, value) => setMediaField(setItemMedia, item.id, field, value)}
+                      onClear={() => removeMedia(setItemMedia, item.id)}
+                    />
                   </div>
                 );
               })}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <p className="text-xs font-bold uppercase tracking-wider text-text-muted">Media categorie</p>
+        <div className="max-h-[26rem] space-y-2 overflow-y-auto rounded-lg border border-border p-3">
+          {categoryOptions.length === 0 && (
+            <p className="py-2 text-center text-xs text-text-muted">Nessuna categoria disponibile.</p>
+          )}
+          {categoryOptions.map(({ id, name }) => (
+            <div key={id} className="rounded-lg border border-border p-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">{name}</p>
+              <MediaFields
+                title={`Media categoria: ${name}`}
+                entry={categoryMedia[id]}
+                onChange={(field, value) => setMediaField(setCategoryMedia, id, field, value)}
+                onClear={() => removeMedia(setCategoryMedia, id)}
+              />
             </div>
           ))}
         </div>

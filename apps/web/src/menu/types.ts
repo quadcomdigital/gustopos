@@ -1,4 +1,10 @@
-import type { ConsumerUser, PublicMenuResponse, PublicMenuModuleConfig } from '@gustopos/shared';
+import type {
+  ConsumerUser,
+  PublicMenuResponse,
+  PublicMenuModuleConfig,
+  PublicTakeawayConfig,
+  PublicTakeawayPayment,
+} from '@gustopos/shared';
 import type { MenuLayout } from './presets';
 
 /**
@@ -96,7 +102,12 @@ export type MenuShellData = {
 export type MenuShellActions = {
   onSelectCategory: (categoryId: string) => void;
   onSearch: (query: string) => void;
+  /** Smart add: direct when there is nothing meaningful to choose, else sheet. */
   onAddItem: (item: PublicMenuResponse['items'][number]) => void;
+  /** Direct add using the catalogue defaults; the page falls back to the sheet. */
+  onQuickAdd: (item: PublicMenuResponse['items'][number]) => void;
+  /** Always open the customizer, even when the defaults are complete. */
+  onCustomizeItem: (item: PublicMenuResponse['items'][number]) => void;
   openCart: () => void;
   closeCart: () => void;
   cartOpen: boolean;
@@ -128,12 +139,7 @@ export type MenuShellProps = {
  */
 export type CheckoutStep = 'cart' | 'confirm';
 
-export type TakeawayConfig = {
-  minOrderAmount: number;
-  maxItems: number;
-  pickupEtaRequired: boolean;
-  allowNotes: boolean;
-};
+export type TakeawayConfig = PublicTakeawayConfig;
 
 export type CartCustomerForm = {
   name: string;
@@ -182,9 +188,12 @@ export type CartDrawerProps = {
   optionNameById: Map<string, string>;
   /** Recipe component id → name, so the cart can print "Senza cipolla". */
   ingredientNameById: Map<string, string>;
+  /** Menu item id → photo, so a scaffold's cart can show dish thumbnails. */
+  imageByItemId?: Map<string, string>;
   takeawayConfig: TakeawayConfig;
   submitting: boolean;
   successId: string;
+  successPayment?: PublicTakeawayPayment | null;
   submitError: string;
   blockedReason: string;
   onSubmit: () => void;
@@ -208,5 +217,7 @@ export type ModifierSheetProps = {
     ingredientOverrides: Array<{ ingredientId: string; action: 'add' | 'remove' }>;
     /** Per-dish note ("ben cotta", "senza sale"): travels with the line. */
     notes?: string;
+    /** Quantity chosen in the sheet; defaults to 1 for older overlays. */
+    quantity?: number;
   }) => void;
 };

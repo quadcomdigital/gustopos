@@ -24,6 +24,7 @@ import PrintSettingsSection from './print/PrintSettingsSection';
 import PrintOpsSection from './print/PrintOpsSection';
 import ConfirmDialog from './ConfirmDialog';
 import PublicMenuDesignEditor from './PublicMenuDesignEditor';
+import PublicTakeawaySettingsEditor from './PublicTakeawaySettingsEditor';
 import NotificationSettingsPanel from './notifications/NotificationSettingsPanel';
 import { useAppStore } from '../store/app-store';
 import { usePermission } from '../shared/authz/usePermission';
@@ -115,7 +116,7 @@ export default function SettingsView({
   const printBridges = useAppStore((state) => state.printBridges);
   const { can } = usePermission();
   const terminal = useTerminalProfile();
-  const [activeTab, setActiveTab] = useState<'theme' | 'staff' | 'printing' | 'tables' | 'menu' | 'notifications'>('theme');
+  const [activeTab, setActiveTab] = useState<'theme' | 'staff' | 'printing' | 'tables' | 'menu' | 'takeaway' | 'notifications'>('theme');
   const [draft, setDraftInternal] = useState<UiSettings>(settings);
   const isDirtyRef = useRef(false);
   const setDraft = useCallback<typeof setDraftInternal>((value) => {
@@ -148,6 +149,7 @@ export default function SettingsView({
   const printingEnabled = hasModule('printing');
   const analyticsEnabled = hasModule('analytics');
   const publicMenuEnabled = hasModule('public_menu');
+  const publicTakeawayEnabled = hasModule('public_takeaway');
 
   const checks = useMemo(
     () => [
@@ -327,6 +329,16 @@ export default function SettingsView({
             title={publicMenuEnabled ? undefined : 'Modulo public_menu disabilitato'}
           >
             Menu Digitale
+          </button>
+          <button
+            onClick={() => setActiveTab('takeaway')}
+            disabled={!publicTakeawayEnabled}
+            className={`px-3 py-2 rounded text-xs font-bold uppercase tracking-wider ${
+              activeTab === 'takeaway' ? 'bg-primary text-white' : 'border border-border'
+            } ${!publicTakeawayEnabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+            title={publicTakeawayEnabled ? undefined : 'Modulo public_takeaway disabilitato'}
+          >
+            Asporto
           </button>
           <button
             onClick={() => setActiveTab('notifications')}
@@ -526,6 +538,12 @@ export default function SettingsView({
         {activeTab === 'menu' && publicMenuEnabled && (
           <div className="space-y-6">
             <PublicMenuDesignEditor />
+          </div>
+        )}
+
+        {activeTab === 'takeaway' && publicTakeawayEnabled && (
+          <div className="space-y-6">
+            <PublicTakeawaySettingsEditor />
           </div>
         )}
 

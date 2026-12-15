@@ -2,7 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { AlertTriangle, UsersRound } from 'lucide-react';
-import type { ConsumerUser, PublicMenuResponse } from '@gustopos/shared';
+import {
+  normalizePublicTakeawayConfig,
+  type ConsumerUser,
+  type PublicMenuResponse,
+  type PublicTakeawayPayment,
+} from '@gustopos/shared';
 import {
   API_URL,
   createPublicGroupOrderSession,
@@ -20,9 +25,10 @@ import MenuRenderer from '../menu/MenuRenderer';
 import GenericCartDrawer from '../menu/overlays/CartDrawer';
 import GenericModifierSheet from '../menu/overlays/ModifierSheet';
 import { resolvePublicBrand } from '../menu/brand';
-import { resolveCartAffordance, resolveCartDrawer, resolveModifierSheet } from '../menu/scaffolds';
+import { resolveCartAffordance, resolveCartDrawer, resolveKeepCartOpenOnSuccess, resolveModifierSheet } from '../menu/scaffolds';
 import { formatPrice } from '../menu/lib/display';
 import { itemIsCustomizable } from '../menu/lib/customization';
+import { quickAddDefaults } from '../menu/lib/modifier-defaults';
 import { resolveEnabledSections, resolveSectionOrder } from '../menu/useMenuConfig';
 import type { CartDrawerProps, CheckoutStep, MenuShellActions, MenuShellData, PublicCartLine } from '../menu/types';
 
@@ -80,6 +86,7 @@ export default function TenantMenuPage() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [submittingTakeaway, setSubmittingTakeaway] = useState(false);
   const [takeawaySuccessId, setTakeawaySuccessId] = useState('');
+  const [takeawaySuccessPayment, setTakeawaySuccessPayment] = useState<PublicTakeawayPayment | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [pickupEta, setPickupEta] = useState('');
@@ -196,13 +203,7 @@ export default function TenantMenuPage() {
   // Memoised so the fallback object does not recreate on every render and
   // invalidate the hooks that depend on `takeawayConfig`.
   const takeawayConfig = useMemo(
-    () =>
-      menu?.capabilities.takeawayConfig ?? {
-        minOrderAmount: 0,
-        maxItems: 20,
-        pickupEtaRequired: false,
-        allowNotes: true,
-      },
+    () => menu?.capabilities.takeawayConfig ?? normalizePublicTakeawayConfig({}),
     [menu],
   );
 
@@ -212,6 +213,7 @@ export default function TenantMenuPage() {
   const CartDrawerView = useMemo(() => resolveCartDrawer(scaffoldKey) ?? GenericCartDrawer, [scaffoldKey]);
   const ModifierSheetView = useMemo(() => resolveModifierSheet(scaffoldKey) ?? GenericModifierSheet, [scaffoldKey]);
   const cartAffordance = useMemo(() => resolveCartAffordance(scaffoldKey), [scaffoldKey]);
+  const keepCartOpenOnSuccess = useMemo(() => resolveKeepCartOpenOnSuccess(scaffoldKey), [scaffoldKey]);
 
   /** Lookup of every option name (item groups + category pools) for the cart. */
   const optionNameById = useMemo(() => {
@@ -241,13 +243,23 @@ export default function TenantMenuPage() {
     return map;
   }, [menu]);
 
+  /** Menu item id → photo, used by scaffold carts that show dish thumbnails. */
+  const itemImageById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!menu) return map;
+    for (const item of menu.items) {
+      if (item.imageUrl) map.set(item.id, item.imageUrl);
+    }
+    return map;
+  }, [menu]);
+
   const filteredItems = useMemo(() => {
     if (!menu) return [] as PublicMenuResponse['items'];
     const query = searchQuery.trim().toLowerCase();
     return menu.items.filter((item) => {
       const byCategory = activeCategory === 'all' || item.categoryId === activeCategory;
       const recipeNames = (item.recipe ?? []).map((component) => component.componentName ?? '').join(' ');
-      const haystack = `${item.name} ${item.category} ${item.ingredients.join(' ')} ${recipeNames}`.toLowerCase();
+      const haystack = `${item.name} ${item.description ?? ''} ${item.category} ${item.ingredients.join(' ')} ${recipeNames}`.toLowerCase();
       const bySearch = !query || haystack.includes(query);
       return byCategory && bySearch;
     });
@@ -276,20 +288,26 @@ export default function TenantMenuPage() {
     modifierPriceDelta: number,
     ingredientOverrides: Array<{ ingredientId: string; action: 'add' | 'remove' }> = [],
     notes?: string,
+    quantity = 1,
   ) => {
     if (item.isSoldOut) return;
+    // A new line starts a new order: do not keep the previous success panel on
+    // screen when the guest adds something else after checking out.
+    setTakeawaySuccessId('');
+    setTakeawaySuccessPayment(null);
     const lineId = buildLineId(item.id, selectedModifiers, ingredientOverrides, notes);
+    const safeQuantity = Math.max(1, Math.floor(quantity));
     setCart((prev) => {
       const existing = prev.find((entry) => entry.id === lineId);
       if (existing) {
-        return prev.map((entry) => entry.id === lineId ? { ...entry, quantity: entry.quantity + 1 } : entry);
+        return prev.map((entry) => entry.id === lineId ? { ...entry, quantity: entry.quantity + safeQuantity } : entry);
       }
       return [...prev, {
         id: lineId,
         name: item.name,
         basePrice: item.price,
         modifierPriceDelta,
-        quantity: 1,
+        quantity: safeQuantity,
         category: item.category,
         ingredients: item.ingredients,
         isSoldOut: item.isSoldOut,
@@ -307,10 +325,26 @@ export default function TenantMenuPage() {
     }
   };
 
+  const pools = menu?.categoryModifierPools ?? [];
+
+  const onQuickAdd = (item: PublicMenuItem) => {
+    // The catalogue defaults are authoritative: a burger whose "Base" group
+    // already preselects Bun/Panino/Piadina can go straight to the cart. Only a
+    // required group without a default forces the sheet open.
+    const defaults = quickAddDefaults(item, pools);
+    if (!defaults) {
+      setModifierItem(item);
+      return;
+    }
+    pushLine(item, defaults.selectedModifiers, defaults.modifierPriceDelta);
+  };
+
+  const onCustomizeItem = (item: PublicMenuItem) => setModifierItem(item);
+
   const onAddItem = (item: PublicMenuItem) => {
-    // Only open the sheet when there is actually something to choose: an item
-    // with no options and no removable ingredient is added directly.
-    if (itemIsCustomizable(item, menu?.categoryModifierPools ?? [])) {
+    // Smart fallback used by the default shell: keep opening the sheet when the
+    // dish exposes options or removable ingredients.
+    if (itemIsCustomizable(item, pools)) {
       setModifierItem(item);
       return;
     }
@@ -332,6 +366,7 @@ export default function TenantMenuPage() {
     try {
       setSubmittingTakeaway(true);
       setTakeawaySuccessId('');
+      setTakeawaySuccessPayment(null);
       setTakeawayError('');
       void trackPublicFunnelEvent(tenantSlug, {
         event: 'public_menu_checkout_start',
@@ -361,6 +396,7 @@ export default function TenantMenuPage() {
 
       pendingTakeawayOrderKeys.current = new Map();
       setTakeawaySuccessId(payload.order.id);
+      setTakeawaySuccessPayment(payload.payment ?? null);
       localStorage.setItem(`gustopos:public-takeaway-tracking:${tenantSlug}`, JSON.stringify({
         orderId: payload.order.id,
         trackingToken: payload.trackingToken,
@@ -371,8 +407,11 @@ export default function TenantMenuPage() {
       }).catch(() => undefined);
       setCart([]);
       setTakeawayNotes('');
-      setIsCartOpen(false);
       setCheckoutStep('cart');
+      // Scaffolds whose cart drawer owns a success panel keep the sheet open
+      // to show it; everyone else keeps the base behaviour (close the drawer
+      // and let the tracking page take over).
+      if (!keepCartOpenOnSuccess) setIsCartOpen(false);
     } catch (submitError) {
       setTakeawayError(
         isDuplicateIdempotentError(submitError)
@@ -525,6 +564,8 @@ export default function TenantMenuPage() {
     onSelectCategory: setActiveCategory,
     onSearch: setSearchQuery,
     onAddItem,
+    onQuickAdd,
+    onCustomizeItem,
     openCart: () => setIsCartOpen(true),
     closeCart: () => setIsCartOpen(false),
     cartOpen: isCartOpen,
@@ -562,9 +603,11 @@ export default function TenantMenuPage() {
     onRemove: removeLine,
     optionNameById,
     ingredientNameById,
+    imageByItemId: itemImageById,
     takeawayConfig,
     submitting: submittingTakeaway,
     successId: takeawaySuccessId,
+    successPayment: takeawaySuccessPayment,
     submitError: takeawayError,
     blockedReason: submitBlockedReason,
     onSubmit: () => void submitTakeawayOrder(),
@@ -635,7 +678,7 @@ export default function TenantMenuPage() {
 
       {/*
        * Only for tenants whose shell does NOT own its chrome. A scaffold that
-       * renders its own affordance (franks) receives `onGroupOrder` and places the
+       * renders its own affordance receives `onGroupOrder` and places the
        * entry point itself, so we must not float a second, incoherent button here.
        */}
       {groupOrderEnabled && cartAffordance === 'floating' && (
@@ -728,8 +771,8 @@ export default function TenantMenuPage() {
           currency={currency}
           formatPrice={(value) => formatPrice(currency, value)}
           onClose={() => setModifierItem(null)}
-          onConfirm={({ selectedModifiers, modifierPriceDelta, ingredientOverrides, notes }) => {
-            pushLine(modifierItem, selectedModifiers, modifierPriceDelta, ingredientOverrides, notes);
+          onConfirm={({ selectedModifiers, modifierPriceDelta, ingredientOverrides, notes, quantity }) => {
+            pushLine(modifierItem, selectedModifiers, modifierPriceDelta, ingredientOverrides, notes, quantity);
             setModifierItem(null);
           }}
         />

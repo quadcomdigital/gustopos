@@ -1,26 +1,28 @@
 import type { PublicBrandOverride } from '../../types';
-import logoUrl from './assets/franks-logo.png';
+import { FRANKS_ASSETS } from './media';
 
 /**
- * Franks palette, extracted from the tenant logo (a white wordmark with a
- * golden yellow accent on a transparent canvas). Because that artwork only
- * reads on dark surfaces, the brand keeps a dark chrome and uses yellow
- * strictly as a fill — never as text on a light background.
+ * Franks palette: an industrial modern burger joint. Warm cream stock, near-black
+ * ink, hard black rules and a single high-voltage yellow reserved for fills and
+ * accents. The wordmark only reads on dark chrome, so the header/hero/footer
+ * stay ink while the content canvas goes light.
  */
 export const FRANKS_PALETTE = {
-  /** Dark chrome: header, hero, sticky nav, drawer header. */
-  ink: '#0b0b0c',
-  inkSoft: '#16161a',
-  /** Brand accent (fill only). */
+  /** Primary dark chrome: header, hero, ticker, promo, footer. */
+  ink: '#11110f',
+  /** Raised dark surfaces: ticker, nav shadow, cart bar. */
+  inkSoft: '#181713',
+  /** The one accent, used as a fill — never as small text on cream. */
   accent: '#fbda1b',
   /** Content canvas: warm neutral so it pairs with the yellow. */
-  pageBg: '#f7f7f4',
+  pageBg: '#f4f1e7',
   surface: '#ffffff',
-  border: '#e8e6e0',
+  /** Hard, visible rules — this brand does not use hairline borders. */
+  border: '#181713',
   muted: '#6b6a64',
 } as const;
 
-export const FRANKS_LOGO_URL = logoUrl;
+export const FRANKS_LOGO_URL = FRANKS_ASSETS.logo;
 
 /** Brand contributed by this scaffold; the registry hands it to the shared layer. */
 export const FRANKS_BRAND: PublicBrandOverride = {

@@ -3,7 +3,14 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ShoppingBag } from 'lucide-react';
 import type { MenuShellProps } from '../../types';
 import './franks.css';
-import { FranksFooter, FranksHero, FranksNav } from './components/FranksChrome';
+import {
+  FranksFooter,
+  FranksHeader,
+  FranksHero,
+  FranksNav,
+  FranksPromo,
+  FranksTicker,
+} from './components/FranksChrome';
 import { FranksHighlights } from './components/FranksHighlights';
 import { FranksItemGrid } from './components/FranksItemGrid';
 import { formatPrice } from '../../lib/display';
@@ -14,20 +21,21 @@ import { formatPrice } from '../../lib/display';
  * contract (`MenuShellProps`) and the brand tokens, so nothing here can leak
  * back into another tenant's menu.
  *
- * Design language: a single dark brand band (the white wordmark needs ink) over a
- * light, airy body — soft cards, generous rhythm, accent reserved for actions.
+ * Design language: cream stock, ink chrome, hard black rules and one yellow
+ * accent. The scaffold owns the cart affordance (`cartButton: 'shell'`) at every
+ * breakpoint, so the shared floating pill is suppressed by the registry.
  */
 export default function FranksMenuShell({ data, actions }: MenuShellProps) {
   const { appearance, enabledSections } = data;
 
-  // The scaffold owns the cart affordance (`cartButton: 'shell'`): a fixed bottom
-  // bar on mobile (reserve room for it) plus the desktop chip inside `FranksNav`.
+  const showHero = enabledSections.has('hero');
   const showCartBar = actions.takeawayEnabled && actions.cartCount > 0 && !actions.cartOpen;
 
-  // Brand tokens published as CSS variables so focus rings and any CSS-only
-  // states inside the scaffold stay on the same accent without inline styles.
+  // Brand tokens published as CSS variables so focus rings, hard shadows and
+  // every CSS-only state inside the scaffold stay on the same palette.
   const rootStyle = {
     backgroundColor: appearance.pageBg,
+    color: appearance.ink,
     '--brand-accent': appearance.accent,
     '--brand-on-accent': appearance.accentForeground,
     '--brand-ink': appearance.ink,
@@ -37,59 +45,71 @@ export default function FranksMenuShell({ data, actions }: MenuShellProps) {
 
   return (
     <div
-      className={`min-h-[100dvh] ${actions.takeawayEnabled ? 'pb-24 md:pb-0' : ''}`}
+      className={`franks-menu min-h-[100dvh] ${showCartBar ? 'pb-28' : ''}`}
       style={rootStyle}
     >
-      {enabledSections.has('hero') && <FranksHero data={data} />}
+      <FranksHeader data={data} actions={actions} />
+
+      {showHero && <FranksHero data={data} />}
+      {showHero && <FranksTicker />}
       {enabledSections.has('categories_nav') && <FranksNav data={data} actions={actions} />}
 
-      <main className="mx-auto max-w-6xl px-4 py-8 md:px-8 md:py-12">
-        {/* Self-gating on the preset (or an explicit section toggle). */}
-        <FranksHighlights data={data} actions={actions} />
-        {enabledSections.has('item_grid') && <FranksItemGrid data={data} actions={actions} />}
+      {enabledSections.has('highlights') && <FranksHighlights data={data} actions={actions} />}
+
+      <main className="pb-4">
+        {enabledSections.has('item_grid') && (
+          <div
+            id={enabledSections.has('categories_nav') ? undefined : 'menu'}
+            className="mx-auto max-w-7xl scroll-mt-16 px-4 pt-2 sm:px-6"
+          >
+            <FranksItemGrid data={data} actions={actions} />
+          </div>
+        )}
+        <FranksPromo data={data} />
       </main>
 
       {enabledSections.has('footer_note') && <FranksFooter data={data} actions={actions} />}
 
+      {/* One cart affordance at ALL breakpoints: full width on phones, a
+          right-aligned 390px slab on desktop. Never covers the footer thanks to
+          the root padding above. */}
       <AnimatePresence>
         {showCartBar && (
           <motion.div
             key="franks-cart-bar"
-            initial={{ y: 96 }}
-            animate={{ y: 0 }}
-            exit={{ y: 96 }}
+            initial={{ y: 96, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 96, opacity: 0 }}
             transition={{ type: 'spring', damping: 26, stiffness: 240 }}
-            className="fixed inset-x-0 bottom-0 z-50 md:hidden"
-            style={{
-              backgroundColor: 'rgba(255,255,255,0.96)',
-              borderTop: `1px solid ${appearance.border}`,
-              backdropFilter: 'blur(10px)',
-              WebkitBackdropFilter: 'blur(10px)',
-              boxShadow: '0 -14px 34px -26px rgba(16,16,18,0.55)',
-            }}
+            className="franks-cart-safe fixed inset-x-0 bottom-0 z-50 p-3 sm:left-auto sm:right-5 sm:w-[390px] sm:p-0 sm:pb-5"
           >
-            <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.2em]"
-                  style={{ color: appearance.muted }}
+            <button
+              type="button"
+              onClick={actions.openCart}
+              aria-label={`Vedi carrello, ${actions.cartCount} ${actions.cartCount === 1 ? 'articolo' : 'articoli'} — ${formatPrice(appearance.currency, actions.cartTotal)}`}
+              className="franks-cart-button fr-press flex w-full items-center justify-between gap-3 border-2 p-4 text-white"
+              style={{
+                borderColor: appearance.accent,
+                backgroundColor: appearance.inkSoft,
+                boxShadow: `5px 5px 0 ${appearance.accent}`,
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span
+                  className="grid h-8 min-w-8 flex-none place-items-center px-2 text-sm font-black tabular-nums"
+                  style={{ backgroundColor: appearance.accent, color: appearance.ink }}
                 >
-                  {actions.cartCount} {actions.cartCount === 1 ? 'articolo' : 'articoli'}
-                </p>
-                <p className="text-base font-extrabold tabular-nums" style={{ color: appearance.ink }}>
-                  {formatPrice(appearance.currency, actions.cartTotal)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={actions.openCart}
-                className="flex min-h-[48px] items-center gap-2 rounded-full px-5 text-xs font-extrabold uppercase tracking-[0.16em] transition-transform active:scale-[0.98]"
-                style={{ backgroundColor: appearance.ink, color: '#ffffff' }}
-              >
-                <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-                Vedi carrello
-              </button>
-            </div>
+                  {actions.cartCount}
+                </span>
+                <span className="franks-display flex items-center gap-2 text-lg uppercase tracking-wide">
+                  <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+                  Vedi carrello
+                </span>
+              </span>
+              <span className="franks-display flex-none text-xl tabular-nums">
+                {formatPrice(appearance.currency, actions.cartTotal)}
+              </span>
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,15 +1,262 @@
 /**
- * Franks scaffold polish. Scoped to this chunk; all motion is opt-in only when
- * the user has NOT asked for reduced motion, so the reduced variant is simply
- * "no animation" (content is visible by default).
+ * Franks scaffold polish. Everything is scoped under `.franks-menu`: the
+ * default menu (and every other tenant) keeps its own chrome untouched.
  *
- * Motion is transform/opacity only (compositor-friendly) and never animates
- * layout properties.
+ * Motion is transform/opacity only and never animates layout; under
+ * `prefers-reduced-motion` content renders visible with no animation at all.
  */
 
-/* Scroll-reveal: elements start hidden, then settle once observed. */
+.franks-menu {
+  --franks-display: 'Barlow Condensed', 'Archivo', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Condensed display utility used on cart-bar figures and small editorial bits. */
+.franks-menu .franks-display {
+  font-family: var(--franks-display);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+/* Hard-shadow utility: the brand's rules and shadows are solid, never soft. */
+.franks-menu .franks-hard-shadow,
+.franks-menu .hard-shadow {
+  box-shadow: 4px 4px 0 var(--brand-ink);
+}
+
+/* One consistent, brand-coloured focus ring across every interactive element. */
+.franks-menu :focus-visible {
+  outline: 3px solid var(--brand-accent) !important;
+  outline-offset: 3px !important;
+}
+
+/* Touch: kill the 300ms double-tap delay and the grey tap flash. */
+.franks-menu .fr-press {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---------------------------------------------------------------- chrome -- */
+
+/* Dashed ink seam under the sticky header. */
+.franks-menu .franks-header::after {
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  left: 0;
+  height: 3px;
+  content: '';
+  background: repeating-linear-gradient(90deg, var(--brand-ink) 0 18px, transparent 18px 24px);
+}
+
+.franks-menu .franks-nav-link {
+  transition: color 150ms ease;
+}
+
+.franks-menu .franks-nav-link:hover {
+  color: var(--brand-accent);
+}
+
+/* ------------------------------------------------------------------ hero -- */
+
+.franks-menu .franks-hero {
+  box-shadow: 7px 7px 0 var(--brand-ink);
+}
+
+/* Fine print grain so the dark panel reads industrial, not flat black. */
+.franks-menu .franks-hero::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  content: '';
+  opacity: 0.18;
+  mix-blend-mode: screen;
+  background-image: radial-gradient(circle, white 0.7px, transparent 0.9px);
+  background-size: 5px 5px;
+  mask-image: linear-gradient(90deg, black, transparent 75%);
+}
+
+.franks-menu .franks-title {
+  font-style: italic;
+  letter-spacing: -0.065em;
+  line-height: 0.78;
+  text-shadow: 4px 4px 0 rgba(0, 0, 0, 0.65);
+}
+
+.franks-menu .franks-heading {
+  position: relative;
+  width: fit-content;
+  font-style: italic;
+}
+
+.franks-menu .franks-heading::after {
+  position: absolute;
+  right: 0;
+  bottom: -5px;
+  left: 0;
+  height: 5px;
+  content: '';
+  background: var(--brand-accent);
+}
+
+.franks-menu .franks-industrial-label,
+.franks-menu .franks-industrial-button {
+  box-shadow: 4px 4px 0 var(--brand-ink);
+}
+
+/* ---------------------------------------------------------------- ticker -- */
+
+.franks-menu .franks-ticker {
+  box-shadow: 0 3px 0 var(--brand-accent);
+}
+
+.franks-menu .franks-ticker-track {
+  display: flex;
+  width: max-content;
+  white-space: nowrap;
+  animation: franks-ticker 24s linear infinite;
+}
+
+.franks-menu .franks-ticker-half {
+  display: flex;
+  flex: none;
+}
+
+.franks-menu .franks-ticker-word {
+  flex: none;
+}
+
+.franks-menu .franks-ticker-slash {
+  margin: 0 1rem;
+  color: var(--brand-accent);
+  font-style: normal;
+}
+
+@keyframes franks-ticker {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* ------------------------------------------------------------------- nav -- */
+
+.franks-menu .franks-search::placeholder {
+  color: var(--brand-muted);
+  opacity: 1;
+}
+
+.franks-menu .franks-cat-active {
+  box-shadow: inset 0 -5px 0 var(--brand-accent);
+}
+
+/* ------------------------------------------------------------------ promo -- */
+
+.franks-menu .franks-promo::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  opacity: 0.1;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.6) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.6) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(90deg, transparent, black);
+}
+
+/* ---------------------------------------------------------------- footer -- */
+
+.franks-menu .franks-footer-label {
+  width: fit-content;
+  padding-bottom: 0.35rem;
+  border-bottom: 2px solid var(--brand-accent);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.franks-menu .franks-footer-link {
+  position: relative;
+  color: rgba(255, 255, 255, 0.68);
+  transition: color 150ms ease;
+}
+
+.franks-menu .franks-footer-link::after {
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  left: 0;
+  height: 2px;
+  content: '';
+  background: var(--brand-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 150ms ease;
+}
+
+.franks-menu .franks-footer-link:hover {
+  color: #fff;
+}
+
+.franks-menu .franks-footer-link:hover::after {
+  transform: scaleX(1);
+}
+
+/* -------------------------------------------------------------- cart bar -- */
+
+.franks-menu .franks-cart-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.franks-menu .franks-cart-button {
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.franks-menu .franks-cart-button:active {
+  transform: translate(4px, 4px);
+  box-shadow: none !important;
+}
+
+@media (min-width: 640px) {
+  .franks-menu .franks-cart-safe {
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
+
+  .franks-menu .franks-hero {
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+}
+
+/* ------------------------------------------------- shared scaffold polish -- */
+
+/* Inactive category chip hover (sibling components use `.fr-chip`). */
+.franks-menu .fr-chip:hover {
+  color: var(--brand-ink);
+  border-color: rgba(17, 17, 15, 0.22);
+  background-color: rgba(17, 17, 15, 0.03);
+}
+
+/* Horizontal strips: keep overscroll inside the strip, not the page. */
+.franks-menu .fr-scroller,
+.franks-menu .franks-no-scrollbar {
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.franks-menu .fr-scroller::-webkit-scrollbar,
+.franks-menu .franks-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Scroll-reveal: hidden only when motion is welcome; otherwise visible. */
 @media (prefers-reduced-motion: no-preference) {
-  .fr-reveal {
+  .franks-menu .fr-reveal {
     opacity: 0;
     transform: translateY(14px);
     transition:
@@ -17,12 +264,12 @@
       transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .fr-reveal[data-shown='true'] {
+  .franks-menu .fr-reveal[data-shown='true'] {
     opacity: 1;
     transform: none;
   }
 
-  .fr-enter {
+  .franks-menu .fr-enter {
     animation: fr-enter 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
@@ -38,34 +285,17 @@
   }
 }
 
-/* Touch: kill the 300ms double-tap delay and the grey tap flash. */
-.fr-press {
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
+@media (prefers-reduced-motion: reduce) {
+  .franks-menu .franks-ticker-track {
+    animation: none;
+  }
 
-/* Inactive category chip hover (brand ink, tenue border). */
-.fr-chip:hover {
-  color: #0b0b0c;
-  border-color: rgba(11, 11, 12, 0.22);
-  background-color: rgba(11, 11, 12, 0.03);
-}
-
-/* Search placeholder must not inherit the input's ink colour. */
-.fr-input::placeholder {
-  color: #6b6a64;
-  opacity: 1;
-}
-
-/* Horizontal strips: keep overscroll inside the strip, not the page. */
-.fr-scroller {
-  overscroll-behavior-x: contain;
-}
-
-.fr-scroller::-webkit-scrollbar {
-  display: none;
-}
-
-.fr-scroller {
-  scrollbar-width: none;
+  .franks-menu *,
+  .franks-menu *::before,
+  .franks-menu *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

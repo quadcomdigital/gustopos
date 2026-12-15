@@ -1,171 +1,250 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { PublicMenuResponse } from '@gustopos/shared';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import type { MenuAppearance } from '../../../types';
-import { ingredientLine } from '../../../sections/ItemCard';
+import type { QuickAddDefaults } from '../../../lib/modifier-defaults';
+import { resolveFranksItemImage } from '../media';
+import { FranksCategoryArt } from './FranksCategoryArt';
 
 type PublicMenuItem = PublicMenuResponse['items'][number];
 
-const TILE_CLASS =
-  'shadow-[0_1px_2px_rgba(16,16,18,0.04),0_12px_30px_-24px_rgba(16,16,18,0.45)] hover:shadow-[0_2px_4px_rgba(16,16,18,0.05),0_22px_44px_-26px_rgba(16,16,18,0.55)]';
+const INK = '#11110f';
 
-function Badge({
-  children,
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fbda1b] focus-visible:ring-offset-2';
+
+type BadgeTone = 'featured' | 'secondary' | 'sold-out';
+
+function badgeStyle(tone: BadgeTone, appearance: MenuAppearance): CSSProperties {
+  if (tone === 'sold-out') return { backgroundColor: '#fde7e3', color: '#b42318' };
+  if (tone === 'featured') return { backgroundColor: appearance.accent, color: INK };
+  return { backgroundColor: '#ffffff', color: INK };
+}
+
+function InlineBadge({
+  label,
+  tone,
   appearance,
-  tone = 'accent',
 }: {
-  children: ReactNode;
+  label: string;
+  tone: BadgeTone;
   appearance: MenuAppearance;
-  tone?: 'accent' | 'danger' | 'quiet';
 }) {
-  const style =
-    tone === 'accent'
-      ? { backgroundColor: appearance.accentSoft, color: appearance.accentText }
-      : tone === 'danger'
-        ? { backgroundColor: '#fef2f2', color: '#b91c1c' }
-        : { color: appearance.muted };
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em]"
-      style={style}
+      className="flex-none border-2 border-[#11110f] px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.14em]"
+      style={badgeStyle(tone, appearance)}
     >
-      {children}
+      {label}
     </span>
   );
 }
 
 /**
- * Franks dish card. `orientation` is preset-driven: `row` is the elegant
- * dotted-leader list used by the dense preset, `tile` is the soft card grid used
- * by the card presets. No per-item artwork exists yet, so the design is
- * typography-led rather than relying on a placeholder image.
+ * Franks photo card: a hard-bordered, offset-shadow tile led by a 4:3 picture.
+ * `row` is kept as the compact list form; the photo card is the default used by
+ * the flat menu grid. Nothing here is rounded — every edge is a 2px ink rule.
  */
 export default function FranksItemCard({
   item,
   appearance,
   formatPrice,
-  onAdd,
+  onQuickAdd,
+  onCustomize,
+  quickAdd,
   takeawayEnabled,
-  customizable,
-  orientation = 'row',
+  customizable = false,
+  orientation = 'tile',
 }: {
   item: PublicMenuItem;
   appearance: MenuAppearance;
   formatPrice: (value: number) => string;
-  onAdd: () => void;
+  onQuickAdd: () => void;
+  onCustomize: () => void;
+  quickAdd: QuickAddDefaults | null;
   takeawayEnabled: boolean;
   /** Item exposes options or removable ingredients → the CTA opens the sheet. */
   customizable?: boolean;
   orientation?: 'row' | 'tile';
 }) {
-  const badges = (
-    <>
-      {item.isFeatured && (
-        <Badge appearance={appearance} tone="accent">
-          Consigliato
-        </Badge>
+  const imageSrc = resolveFranksItemImage(item);
+  const imageAlt = item.imageAlt ?? item.name;
+  // Only curated copy belongs on a menu card. The raw POS recipe stays in the
+  // customizer, where guests can actually read and remove ingredients.
+  const description = item.description;
+
+  // Explicit badges only. "Featured" items already get the dedicated
+  // "In evidenza" strip; stamping every one of them with CONSIGLIATO in the
+  // grid only added noise.
+  const badgeLabel = item.badge || (item.isSoldOut ? 'Esaurito' : '');
+  const badgeTone: BadgeTone | null = !badgeLabel ? null : item.isSoldOut ? 'sold-out' : 'featured';
+
+  // A paid default build is advertised "da" the base price: customizing to the
+  // cheaper base build is always possible, so the lower number is the honest one.
+  const priceLabel =
+    quickAdd && quickAdd.modifierPriceDelta > 0 ? `da ${formatPrice(item.price)}` : formatPrice(item.price);
+
+  const openDetail = () => {
+    if (customizable) onCustomize();
+    else onQuickAdd();
+  };
+  const detailAriaLabel = `${customizable ? 'Personalizza' : 'Apri'} ${item.name}`;
+
+  const addButtonLabel =
+    quickAdd && quickAdd.modifierPriceDelta > 0
+      ? `Aggiungi · ${formatPrice(quickAdd.unitPrice)}`
+      : 'Aggiungi';
+
+  // One prominent CTA, with a quiet customize link when catalogue defaults make
+  // a direct add possible. No ambiguous "+" when a required choice has no default.
+  const addButton: ReactNode = !takeawayEnabled ? (
+    <span className="text-[11px] font-black uppercase tracking-[0.14em] text-black/45">Solo tavolo</span>
+  ) : quickAdd ? (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {customizable && (
+        <button
+          type="button"
+          onClick={onCustomize}
+          disabled={item.isSoldOut}
+          className={`text-xs text-black/55 underline underline-offset-2 transition-colors hover:text-[#11110f] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+        >
+          Personalizza
+        </button>
       )}
-      {item.isSoldOut && (
-        <Badge appearance={appearance} tone="danger">
-          Esaurito
-        </Badge>
-      )}
-    </>
+      <button
+        type="button"
+        onClick={onQuickAdd}
+        disabled={item.isSoldOut}
+        aria-label={`${addButtonLabel} ${item.name}`}
+        className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+      >
+        <span>{addButtonLabel}</span>
+        <span className="grid h-8 w-8 place-items-center border-l border-white/30 bg-white/10">
+          <Plus className="h-4 w-4" strokeWidth={2.75} aria-hidden="true" />
+        </span>
+      </button>
+    </div>
+  ) : customizable ? (
+    <button
+      type="button"
+      onClick={onCustomize}
+      disabled={item.isSoldOut}
+      aria-label={`Scegli opzioni ${item.name}`}
+      className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+    >
+      <span>Scegli opzioni</span>
+      <span className="grid h-8 w-8 place-items-center border-l border-white/30 bg-white/10">
+        <SlidersHorizontal className="h-4 w-4" strokeWidth={2.75} aria-hidden="true" />
+      </span>
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={onQuickAdd}
+      disabled={item.isSoldOut}
+      aria-label={`Aggiungi ${item.name}`}
+      className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+    >
+      <span>Aggiungi</span>
+      <span className="grid h-8 w-8 place-items-center border-l border-white/30 bg-white/10">
+        <Plus className="h-4 w-4" strokeWidth={2.75} aria-hidden="true" />
+      </span>
+    </button>
   );
 
-  // Nothing is hidden behind the "+": when the dish has options or removable
-  // ingredients the button says "Personalizza" and opens the sheet, so the guest
-  // never has to guess whether tapping adds or asks.
-  const addButton = takeawayEnabled ? (
-    customizable ? (
-      <button
-        type="button"
-        onClick={onAdd}
-        disabled={item.isSoldOut}
-        aria-label={`Personalizza ${item.name}`}
-        className="fr-press flex min-h-[36px] flex-none items-center gap-1.5 rounded-full px-3.5 text-[11px] font-extrabold uppercase tracking-[0.12em] shadow-sm transition-transform hover:brightness-[1.03] active:scale-95 disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] focus-visible:ring-offset-2"
-        style={{ backgroundColor: appearance.accent, color: appearance.accentForeground }}
-      >
-        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-        Personalizza
-      </button>
-    ) : (
-      <button
-        type="button"
-        onClick={onAdd}
-        disabled={item.isSoldOut}
-        aria-label={`Aggiungi ${item.name}`}
-        className="fr-press flex h-9 w-9 flex-none items-center justify-center rounded-full shadow-sm transition-transform hover:brightness-[1.03] active:scale-90 disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] focus-visible:ring-offset-2"
-        style={{ backgroundColor: appearance.accent, color: appearance.accentForeground }}
-      >
-        <Plus className="h-4 w-4" strokeWidth={2.75} aria-hidden="true" />
-      </button>
-    )
-  ) : null;
-
-  const description = item.description ? (
-    <p className="mt-1.5 text-[13px] leading-relaxed" style={{ color: appearance.ink }}>
-      {item.description}
-    </p>
-  ) : null;
-
-  const ingredients = appearance.showIngredients ? (
-    <p className="mt-1 text-[12.5px] leading-relaxed" style={{ color: appearance.muted }}>
-      {ingredientLine(item) || item.category}
-    </p>
-  ) : null;
-
-  if (orientation === 'tile') {
+  if (orientation === 'row') {
     return (
-      <article
-        className={`flex flex-col rounded-2xl border p-5 transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 ${TILE_CLASS}`}
-        style={{ borderColor: appearance.border, backgroundColor: appearance.surface }}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <h3 className="display text-[15px] font-extrabold leading-snug" style={{ color: appearance.ink }}>
-            {item.name}
-          </h3>
-          {appearance.showPrices && (
-            <span className="whitespace-nowrap text-[15px] font-extrabold tabular-nums" style={{ color: appearance.ink }}>
-              {formatPrice(item.price)}
-            </span>
+      <article className="flex flex-wrap items-start gap-x-4 gap-y-3 border-b-2 border-[#11110f] py-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <button
+              type="button"
+              onClick={openDetail}
+              aria-label={detailAriaLabel}
+              className={`text-left ${FOCUS_RING}`}
+            >
+              <h3
+                className="display text-2xl font-black uppercase leading-none tracking-[-0.02em]"
+                style={{ color: appearance.ink }}
+              >
+                {item.name}
+              </h3>
+            </button>
+            {appearance.showPrices && (
+              <span className="text-sm font-black tabular-nums" style={{ color: appearance.ink }}>
+                {priceLabel}
+              </span>
+            )}
+          </div>
+          {description && (
+            <p className="mt-1.5 text-sm leading-5 text-black/55">{description}</p>
+          )}
+          {badgeTone && (
+            <div className="mt-2">
+              <InlineBadge label={badgeLabel} tone={badgeTone} appearance={appearance} />
+            </div>
           )}
         </div>
-        {description}
-        {ingredients}
-        <div className="mt-auto flex items-end justify-between gap-3 pt-4">
-          <div className="flex flex-wrap gap-1.5">{badges}</div>
-          {addButton}
-        </div>
+        {addButton}
       </article>
     );
   }
 
   return (
-    <article className="group py-5">
-      <div className="flex items-baseline gap-3">
-        <h3 className="display text-[15px] font-extrabold leading-snug" style={{ color: appearance.ink }}>
-          {item.name}
-        </h3>
-        {/* Classic dotted leader: keeps name and price visually connected. */}
-        <span
-          className="mb-1 hidden flex-1 border-b border-dotted sm:block"
-          style={{ borderColor: appearance.border }}
-        />
+    <article className="group flex flex-col overflow-hidden border-2 border-[#11110f] bg-white shadow-[4px_4px_0_#11110f] transition-[transform,box-shadow] duration-200 hover:-translate-x-[2px] hover:-translate-y-[2px] hover:shadow-[7px_7px_0_#11110f]">
+      <button
+        type="button"
+        onClick={openDetail}
+        aria-label={detailAriaLabel}
+        className={`relative block aspect-[4/3] w-full overflow-hidden bg-[#27211c] text-left ${FOCUS_RING}`}
+      >
+        {imageSrc ? (
+          <img
+            src={imageSrc}
+            alt={imageAlt}
+            loading="lazy"
+            decoding="async"
+            style={{ objectPosition: item.imagePosition }}
+            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.035]"
+          />
+        ) : (
+          <FranksCategoryArt name={item.name} category={item.category} />
+        )}
         {appearance.showPrices && (
-          <span className="ml-auto whitespace-nowrap text-[15px] font-extrabold tabular-nums" style={{ color: appearance.ink }}>
-            {formatPrice(item.price)}
+          <span
+            className="absolute right-0 top-0 border-b-2 border-l-2 border-[#11110f] px-3 py-2 text-xs font-black tabular-nums"
+            style={{ backgroundColor: appearance.accent, color: INK }}
+          >
+            {priceLabel}
           </span>
         )}
+        {badgeTone && (
+          <span
+            className="absolute left-0 top-0 border-b-2 border-r-2 border-[#11110f] px-3 py-2 text-[10px] font-black uppercase tracking-[0.14em]"
+            style={badgeStyle(badgeTone, appearance)}
+          >
+            {badgeLabel}
+          </span>
+        )}
+      </button>
+
+      <div className="flex min-h-[12rem] flex-1 flex-col p-5 sm:p-6">
+        <button
+          type="button"
+          onClick={openDetail}
+          aria-label={detailAriaLabel}
+          className={`text-left ${FOCUS_RING}`}
+        >
+          <h3
+            className="display text-[27px] font-black uppercase leading-[0.95] tracking-[-0.02em]"
+            style={{ color: appearance.ink }}
+          >
+            {item.name}
+          </h3>
+        </button>
+        {description && <p className="mt-2 text-sm leading-5 text-black/55">{description}</p>}
+        <div className="mt-auto flex items-end justify-between gap-3 pt-5">{addButton}</div>
       </div>
-      {description}
-      {ingredients}
-      {(item.isFeatured || item.isSoldOut || addButton) && (
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">{badges}</div>
-          {addButton}
-        </div>
-      )}
     </article>
   );
 }

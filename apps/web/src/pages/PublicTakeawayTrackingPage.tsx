@@ -58,6 +58,7 @@ export default function PublicTakeawayTrackingPage() {
     /** `pending_approval` until a waiter/admin confirms the order. */
     approvalStatus?: string;
     rejectionReason?: string;
+    paymentStatus?: 'not_required' | 'unpaid' | 'paid';
   } | null>(null);
 
   useEffect(() => {
@@ -173,6 +174,8 @@ export default function PublicTakeawayTrackingPage() {
   }, [order]);
 
   const brand = useMemo(() => (menu ? resolvePublicBrand(menu) : null), [menu]);
+  const paymentConfig = menu?.capabilities.takeawayConfig.payment;
+  const paymentLink = paymentConfig?.provider === 'flatpay' ? paymentConfig.linkUrl : undefined;
   const currency = brand?.currency ?? 'EUR';
   const tenantName = menu?.tenant.name ?? tenantSlug;
   const muted = brand?.muted ?? '#64748b';
@@ -294,6 +297,34 @@ export default function PublicTakeawayTrackingPage() {
                 Il ristorante sta confermando il tuo ordine: appena approvato passa in cucina.
               </p>
             )}
+
+            {order.paymentStatus === 'unpaid' && paymentLink && (
+              <div
+                className="space-y-2 rounded-xl border p-3"
+                style={{ borderColor: brand?.border ?? '#e2e8f0', backgroundColor: brand?.surface ?? '#ffffff' }}
+              >
+                <p className="text-xs font-bold" style={{ color: brand?.ink ?? '#0f172a' }}>
+                  Pagamento in attesa
+                </p>
+                <p className="text-xs leading-5" style={{ color: muted }}>
+                  {paymentConfig?.note ?? 'Completa il pagamento dal link, poi il locale verificherà l’incasso.'}
+                </p>
+                <a
+                  href={paymentLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-xs font-extrabold uppercase tracking-widest"
+                  style={{ backgroundColor: brand?.accent ?? '#0f172a', color: brand?.accentForeground ?? '#ffffff' }}
+                >
+                  {paymentConfig?.label ?? 'Paga con Flatpay'} · {formatPrice(currency, order.total)}
+                </a>
+              </div>
+            )}
+            {order.paymentStatus === 'paid' && (
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                Pagamento ricevuto.
+              </p>
+            )}
             {rejected && (
               <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 L&apos;ordine non è stato confermato dal ristorante
@@ -318,7 +349,7 @@ export default function PublicTakeawayTrackingPage() {
               <p>Cliente: <strong style={{ color: brand?.ink ?? '#0f172a' }}>{order.customerName ?? '-'}</strong></p>
               <p>Creato: <strong style={{ color: brand?.ink ?? '#0f172a' }}>{new Date(order.timestamp).toLocaleString()}</strong></p>
               {order.scheduledFor && (
-                <p>Consegna prevista: <strong style={{ color: brand?.ink ?? '#0f172a' }}>{formatScheduledFor(order.scheduledFor)}</strong></p>
+                <p>Ritiro previsto: <strong style={{ color: brand?.ink ?? '#0f172a' }}>{formatScheduledFor(order.scheduledFor)}</strong></p>
               )}
               <p>Totale: <strong className="tabular-nums" style={{ color: brand?.ink ?? '#0f172a' }}>{formatPrice(currency, order.total)}</strong></p>
             </div>

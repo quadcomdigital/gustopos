@@ -39,7 +39,9 @@ export function Reveal({
           }
         }
       },
-      { rootMargin: '0px 0px -8% 0px', threshold: 0.05 },
+      // A large section (e.g. a 90-card grid) can never expose 5% of its
+      // height on a phone viewport; 0 triggers as soon as any pixel enters.
+      { rootMargin: '0px 0px -8% 0px', threshold: 0 },
     );
 
     observer.observe(element);

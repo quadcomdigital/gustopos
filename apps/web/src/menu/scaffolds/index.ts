@@ -19,6 +19,9 @@ import FranksModifierSheet from './franks/ModifierSheet';
  *  - `ModifierSheet`     optional replacement for the generic options overlay;
  *  - `cartButton`        `'shell'` when the scaffold renders its own cart
  *                        affordance (the page then hides its floating pill).
+ *  - `keepCartOpenOnSuccess` when the scaffold's cart drawer renders its own
+ *                        success panel (it stays open after a takeaway order;
+ *                        the page does not close it like it does by default).
  *
  * Overlays are imported eagerly on purpose: they are a few KB, and eager
  * loading avoids a Suspense hole (and a broken exit animation) on the first
@@ -32,6 +35,7 @@ export type ScaffoldDescriptor = {
   CartDrawer?: ComponentType<CartDrawerProps>;
   ModifierSheet?: ComponentType<ModifierSheetProps>;
   cartButton?: 'floating' | 'shell';
+  keepCartOpenOnSuccess?: boolean;
 };
 
 const SCAFFOLDS: Record<string, ScaffoldDescriptor> = {
@@ -41,6 +45,7 @@ const SCAFFOLDS: Record<string, ScaffoldDescriptor> = {
     CartDrawer: FranksCartDrawer,
     ModifierSheet: FranksModifierSheet,
     cartButton: 'shell',
+    keepCartOpenOnSuccess: true,
   },
 };
 
@@ -83,6 +88,17 @@ export function resolveModifierSheet(
 ): ComponentType<ModifierSheetProps> | null {
   if (!scaffoldKey) return null;
   return SCAFFOLDS[scaffoldKey]?.ModifierSheet ?? null;
+}
+
+/**
+ * Whether the page keeps the cart drawer open after a successful takeaway
+ * order, so the scaffold's own success panel (order id, payment link, tracking
+ * link) is actually visible. Default `false` preserves the base behaviour:
+ * close the drawer and let the tracking page take over.
+ */
+export function resolveKeepCartOpenOnSuccess(scaffoldKey: string | null | undefined): boolean {
+  if (!scaffoldKey) return false;
+  return SCAFFOLDS[scaffoldKey]?.keepCartOpenOnSuccess ?? false;
 }
 
 /** Where the cart button should render for this tenant. */
