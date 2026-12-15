@@ -1,8 +1,11 @@
-// OmniRestaurant Service Worker — v11
+// OmniRestaurant Service Worker — v15
 // Strategy: network-first for navigations (fresh SPA), stale-while-revalidate
 // for hashed assets, and a minimal offline fallback for the app shell.
 // The API is NEVER cached (always network) so stale data is never served.
 //
+// v15: force installed PWAs off the stale pre-calendar bundle; the SPA also
+//      reloads once on a Vite preload 404 after a deploy.
+// v13: public menu Franks — compact product sheet, quick add defaults.
 // v11: rebrand to OmniRestaurant — PWA icons moved under a versioned dir
 //     (/icons/v2/) so installed PWAs refetch the bytes, header mark + venue
 //     name, product wordmark, and renamed notification titles/fallbacks.
@@ -28,7 +31,7 @@
 // client with {type:'NEW_VERSION'} so the app can prompt/reload to pick up
 // the latest build (PWA "deploy aggiornato"). Old caches are purged on activate.
 
-const CACHE_NAME = 'gustopos-v12';
+const CACHE_NAME = 'gustopos-v15';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
