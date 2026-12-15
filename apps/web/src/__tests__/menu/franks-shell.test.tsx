@@ -162,19 +162,47 @@ describe('Franks menu shell', () => {
     expect(screen.queryByText('Franks · Menu')).toBeNull();
   });
 
-  it('mostra l’eyebrow categoria sulle righe solo quando la vista mescola categorie', () => {
+  it('mostra il titolo di sezione categoria solo quando la vista mescola categorie', () => {
     const dolce = item({ id: 'd1', name: 'TIRAMISU', categoryId: 'c2', category: 'Dolci' });
     const primo = item({ id: 'p1', name: 'CARBONARA X', categoryId: 'c1', category: 'Primi' });
     const mixed = build({ filteredItems: [dolce, primo] });
     const { unmount } = render(<FranksMenuShell data={mixed.data} actions={mixed.actions} />);
-    // 'Dolci' exists only as the row eyebrow (the nav chips come from data.categories).
+    // 'Dolci' exists only as the section heading (the nav chips come from data.categories).
     expect(screen.getByText('Dolci')).toBeTruthy();
     unmount();
 
     const single = build({ filteredItems: [primo] });
     render(<FranksMenuShell data={single.data} actions={single.actions} />);
-    // Single category: 'Primi' appears only as the nav chip, no duplicated eyebrow.
+    // Single category: 'Primi' appears only as the nav chip, no duplicated heading.
     expect(screen.getAllByText('Primi')).toHaveLength(1);
+  });
+
+  it('ordina in Tutti per categoria (ordine chip), poi featured, poi A→Z', () => {
+    const dolce = item({ id: 'd1', name: 'TIRAMISU', categoryId: 'c2', category: 'Dolci' });
+    const alici = item({ id: 'p2', name: 'ALICI', categoryId: 'c1', category: 'Primi' });
+    const zuppa = item({
+      id: 'p3',
+      name: 'ZUPPA DI PESCE',
+      categoryId: 'c1',
+      category: 'Primi',
+      isFeatured: true,
+    });
+    const { data, actions } = build({
+      categories: [
+        { id: 'c1', name: 'Primi' },
+        { id: 'c2', name: 'Dolci' },
+      ],
+      filteredItems: [dolce, alici, zuppa],
+    });
+    const { container } = render(<FranksMenuShell data={data} actions={actions} />);
+    const text = container.textContent ?? '';
+    const zuppaAt = text.indexOf('ZUPPA DI PESCE');
+    const aliciAt = text.indexOf('ALICI');
+    const tiramisuAt = text.indexOf('TIRAMISU');
+    // Primi section first; inside it the featured dish precedes alphabetical order.
+    expect(zuppaAt).toBeGreaterThan(-1);
+    expect(zuppaAt).toBeLessThan(aliciAt);
+    expect(aliciAt).toBeLessThan(tiramisuAt);
   });
 
   it('non mostra lo stato ritiro e il logo resta “Meet for Smash”', () => {

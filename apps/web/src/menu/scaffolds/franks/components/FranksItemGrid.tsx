@@ -12,24 +12,49 @@ type PublicMenuItem = PublicMenuResponse['items'][number];
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fbda1b] focus-visible:ring-offset-2';
 
+type CategoryGroup = {
+  key: string;
+  label: string;
+  withPhoto: PublicMenuItem[];
+  withoutPhoto: PublicMenuItem[];
+};
+
 /**
- * Flat, industrial menu: dishes with a real photo are hard-edged tiles in a
- * grid; dishes without one collapse to compact rows (name, curated
- * description, price, CTA) instead of spending a full 4:3 block on branded
- * fallback artwork. Relative order is preserved inside each group, and the
- * photo group renders first so hero dishes lead the filtered view. The
- * collapsed rows are height-cheap: a drinks list (mostly photo-less) fits
- * several times more entries per screen than the tile grid did.
+ * Industrial menu grouped by category. The API ships items featured-first,
+ * then alphabetical across ALL categories (the configured category order
+ * only sorts the nav chips), so in the "Tutti" view categories would
+ * interleave into an unreadable A→Z stream. Here the visible items are
+ * re-sorted by (category rank from the chips order, featured, name) and
+ * rendered one section per category: photo tiles first inside the section,
+ * then compact editorial rows. A section heading appears only when the
+ * current view actually mixes categories.
  */
 export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions: MenuShellActions }) {
   const { appearance, filteredItems } = data;
   const items: PublicMenuItem[] = filteredItems;
-  const withPhoto = items.filter((item) => resolveFranksItemImage(item));
-  const withoutPhoto = items.filter((item) => !resolveFranksItemImage(item));
-  // The category eyebrow on rows only earns its space when the current view
-  // actually mixes categories ("Tutti" or a cross-category search).
-  const showRowCategory =
-    new Set(withoutPhoto.map((item) => item.categoryId ?? item.category)).size > 1;
+
+  const rankByCategoryId = new Map(data.categories.map((category, index) => [category.id, index]));
+  const rankOf = (item: PublicMenuItem) =>
+    (item.categoryId ? rankByCategoryId.get(item.categoryId) : undefined) ?? Number.MAX_SAFE_INTEGER;
+
+  const sorted = [...items].sort(
+    (a, b) =>
+      rankOf(a) - rankOf(b) ||
+      Number(b.isFeatured) - Number(a.isFeatured) ||
+      a.name.localeCompare(b.name, 'it'),
+  );
+
+  const groups: CategoryGroup[] = [];
+  for (const item of sorted) {
+    const key = item.categoryId ?? item.category;
+    let group = groups.find((candidate) => candidate.key === key);
+    if (!group) {
+      group = { key, label: item.category, withPhoto: [], withoutPhoto: [] };
+      groups.push(group);
+    }
+    (resolveFranksItemImage(item) ? group.withPhoto : group.withoutPhoto).push(item);
+  }
+  const mixedCategories = groups.length > 1;
 
   const renderCard = (item: PublicMenuItem, orientation: 'tile' | 'row') => (
     <FranksItemCard
@@ -43,7 +68,6 @@ export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions
       takeawayEnabled={actions.takeawayEnabled}
       customizable={itemIsCustomizable(item, data.menu.categoryModifierPools)}
       orientation={orientation}
-      showCategory={orientation === 'row' && showRowCategory}
     />
   );
 
@@ -71,18 +95,45 @@ export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions
         </div>
       ) : (
         <>
-          {withPhoto.length > 0 && (
-            <div className="grid grid-cols-1 gap-5 pt-7 sm:grid-cols-2 lg:grid-cols-3">
-              {withPhoto.map((item) => renderCard(item, 'tile'))}
+          {groups.map((group, groupIndex) => (
+            <div key={group.key} className={groupIndex > 0 ? 'mt-14' : undefined}>
+              {mixedCategories && (
+                <div className="flex items-end justify-between gap-4">
+                  <h3
+                    className="display relative inline-block pb-2 text-4xl font-black uppercase tracking-[-0.03em]"
+                    style={{ color: appearance.ink }}
+                  >
+                    {group.label}
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 left-0 right-0 h-[5px]"
+                      style={{ backgroundColor: appearance.accent }}
+                    />
+                  </h3>
+                  <span className="hidden pb-1 text-[11px] font-black uppercase tracking-[0.18em] text-black/50 tabular-nums sm:block">
+                    {group.withPhoto.length + group.withoutPhoto.length}{' '}
+                    {group.withPhoto.length + group.withoutPhoto.length === 1 ? 'piatto' : 'piatti'}
+                  </span>
+                </div>
+              )}
+              {group.withPhoto.length > 0 && (
+                <div
+                  className={`grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 ${mixedCategories ? 'mt-6' : 'pt-7'}`}
+                >
+                  {group.withPhoto.map((item) => renderCard(item, 'tile'))}
+                </div>
+              )}
+              {group.withoutPhoto.length > 0 && (
+                <div
+                  className={`mx-auto w-full max-w-5xl border-t-2 border-[#11110f] ${
+                    group.withPhoto.length > 0 ? 'mt-10' : mixedCategories ? 'mt-6' : 'mt-7'
+                  }`}
+                >
+                  {group.withoutPhoto.map((item) => renderCard(item, 'row'))}
+                </div>
+              )}
             </div>
-          )}
-          {withoutPhoto.length > 0 && (
-            <div
-              className={`mx-auto w-full max-w-5xl border-t-2 border-[#11110f] ${withPhoto.length > 0 ? 'mt-10' : 'mt-7'}`}
-            >
-              {withoutPhoto.map((item) => renderCard(item, 'row'))}
-            </div>
-          )}
+          ))}
         </>
       )}
     </section>

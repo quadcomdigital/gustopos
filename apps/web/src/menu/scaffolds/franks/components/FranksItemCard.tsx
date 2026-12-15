@@ -55,7 +55,6 @@ export default function FranksItemCard({
   takeawayEnabled,
   customizable = false,
   orientation = 'tile',
-  showCategory = false,
 }: {
   item: PublicMenuItem;
   appearance: MenuAppearance;
@@ -67,8 +66,6 @@ export default function FranksItemCard({
   /** Item exposes options or removable ingredients → the CTA opens the sheet. */
   customizable?: boolean;
   orientation?: 'row' | 'tile';
-  /** Row-only: show the category eyebrow (the grid enables it for mixed views). */
-  showCategory?: boolean;
 }) {
   const imageSrc = resolveFranksItemImage(item);
   const imageAlt = item.imageAlt ?? item.name;
@@ -168,11 +165,6 @@ export default function FranksItemCard({
     return (
       <article className="flex flex-col gap-4 border-b-2 border-[#11110f] py-6 sm:grid sm:grid-cols-[minmax(0,1fr)_176px] sm:items-start sm:gap-x-8">
         <div className="min-w-0">
-          {showCategory && (
-            <p className="mb-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-black/50">
-              {item.category}
-            </p>
-          )}
           <button
             type="button"
             onClick={openDetail}
