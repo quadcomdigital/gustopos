@@ -25,6 +25,17 @@ export const orderApprovalStatusSchema = z.enum([
   "rejected",
 ]);
 
+/**
+ * Payment state for a public takeaway draft. `unpaid` is used when the tenant
+ * configured a payment link; staff verify the payment manually and only then
+ * may approve/print the order. Normal orders stay `not_required`.
+ */
+export const orderPaymentStatusSchema = z.enum([
+  "not_required",
+  "unpaid",
+  "paid",
+]);
+
 // ─── Order Item ─────────────────────────────────────────────────────────────
 
 export const orderItemSchema = z.object({
@@ -72,6 +83,11 @@ export const orderSchema = z.object({
   staffId: z.string().min(1),
   approvalStatus: orderApprovalStatusSchema.optional(),
   rejectionReason: z.string().optional(),
+  /** Payment state for public takeaway drafts; absent means not_required. */
+  paymentStatus: orderPaymentStatusSchema.optional(),
+  paymentProvider: z.string().max(40).optional(),
+  paymentReference: z.string().max(120).optional(),
+  paidAt: z.string().datetime().optional(),
   /** Free-text note left by the customer/staff for the whole order. */
   notes: z.string().max(500).optional(),
 });
@@ -89,6 +105,11 @@ export const createOrderRequestSchema = z.object({
   total: z.number().positive('Order total must be positive'),
   staffId: z.string().min(1, 'Staff ID is required'),
   notes: z.string().max(500).optional(),
+  /** Carried from an approved public draft; ignored by normal POS orders. */
+  paymentStatus: orderPaymentStatusSchema.optional(),
+  paymentProvider: z.string().max(40).optional(),
+  paymentReference: z.string().max(120).optional(),
+  paidAt: z.string().datetime().optional(),
 });
 
 export const updateOrderRequestSchema = z.object({
@@ -104,6 +125,13 @@ export const updateOrderItemQuantityRequestSchema = z.object({
 });
 
 export type UpdateOrderItemQuantityRequest = z.infer<typeof updateOrderItemQuantityRequestSchema>;
+
+export const orderPaymentVerificationRequestSchema = z.object({
+  reference: z.string().max(120).optional(),
+});
+export const orderPaymentVerificationResponseSchema = z.object({
+  order: orderSchema,
+});
 
 export const voidOrderRequestSchema = z.object({
   reason: z.string().min(3).max(500),

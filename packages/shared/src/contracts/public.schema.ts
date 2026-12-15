@@ -24,6 +24,108 @@ export const publicMenuRecipeComponentSchema = z.object({
   unit: z.string().default(""),
 });
 
+/**
+ * Publicly rendered image URL. Allows hosted/CDN images, inline data URLs and
+ * root-relative assets bundled with the web app (e.g. `/menu/franks/x.webp`).
+ * Protocol-relative `//host` is intentionally rejected.
+ */
+export const publicMediaUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine(
+    (value) => /^https?:\/\//i.test(value) || /^data:image\//i.test(value) || /^\/(?!\/)/.test(value),
+    "Invalid media URL",
+  );
+
+const clockTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:mm");
+
+/**
+ * One service day for pickup slots. `close` may be earlier than `open` for a
+ * window that crosses midnight (18:00 → 01:00).
+ */
+export const publicTakeawayServiceDaySchema = z.object({
+  weekday: z.number().int().min(0).max(6),
+  closed: z.boolean().default(false),
+  open: clockTimeSchema.default("18:00"),
+  close: clockTimeSchema.default("01:00"),
+});
+export type PublicTakeawayServiceDay = z.infer<typeof publicTakeawayServiceDaySchema>;
+
+export const DEFAULT_PUBLIC_TAKEAWAY_WEEKLY: PublicTakeawayServiceDay[] = [
+  { weekday: 1, closed: false, open: "18:00", close: "01:00" },
+  { weekday: 2, closed: false, open: "18:00", close: "01:00" },
+  { weekday: 3, closed: false, open: "18:00", close: "01:00" },
+  { weekday: 4, closed: true, open: "18:00", close: "01:00" },
+  { weekday: 5, closed: false, open: "18:00", close: "01:00" },
+  { weekday: 6, closed: false, open: "18:00", close: "01:00" },
+  { weekday: 0, closed: false, open: "18:00", close: "01:00" },
+];
+
+export const publicTakeawayPickupConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  timezone: z.string().max(64).default("Europe/Rome"),
+  leadMinutes: z.number().int().min(0).max(240).default(30),
+  slotMinutes: z.number().int().min(5).max(120).default(15),
+  maxDaysAhead: z.number().int().min(1).max(30).default(7),
+  lastSlotBeforeCloseMinutes: z.number().int().min(0).max(240).default(30),
+  weekly: z.array(publicTakeawayServiceDaySchema).length(7).default(DEFAULT_PUBLIC_TAKEAWAY_WEEKLY),
+  closedDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(60).default([]),
+});
+export type PublicTakeawayPickupConfig = z.infer<typeof publicTakeawayPickupConfigSchema>;
+
+/**
+ * Static Flatpay stub: the admin configures the public payment link. No API
+ * call is made and no payment is captured automatically; staff verify the
+ * payment on the Flatpay portal before approving the order.
+ */
+export const publicTakeawayPaymentConfigSchema = z.object({
+  provider: z.enum(["none", "flatpay"]).default("none"),
+  linkUrl: publicMediaUrlSchema.optional(),
+  label: z.string().max(60).default("Paga con Flatpay"),
+  note: z.string().max(240).optional(),
+  requireBeforePickup: z.boolean().default(true),
+  showOnConfirmation: z.boolean().default(true),
+});
+export type PublicTakeawayPaymentConfig = z.infer<typeof publicTakeawayPaymentConfigSchema>;
+
+export const publicTakeawayConfigSchema = z.object({
+  minOrderAmount: z.number().nonnegative().default(0),
+  maxItems: z.number().int().positive().default(20),
+  pickupEtaRequired: z.boolean().default(false),
+  allowNotes: z.boolean().default(true),
+  pickup: publicTakeawayPickupConfigSchema.default({}),
+  payment: publicTakeawayPaymentConfigSchema.default({}),
+});
+export type PublicTakeawayConfig = z.infer<typeof publicTakeawayConfigSchema>;
+
+export function normalizePublicTakeawayConfig(raw: unknown): PublicTakeawayConfig {
+  const parsed = publicTakeawayConfigSchema.parse(raw ?? {});
+  const normalized = publicTakeawayPaymentConfigSchema.parse(parsed.payment);
+  return {
+    ...parsed,
+    // A provider without a link is inert: never leave an order in `unpaid`
+    // when there is nowhere to send the guest.
+    payment: normalized.provider === "flatpay" && !normalized.linkUrl
+      ? { ...normalized, provider: "none" }
+      : normalized,
+  };
+}
+
+/** Presentation-only media for a public dish or category. */
+export const publicMenuItemMediaSchema = z.object({
+  url: publicMediaUrlSchema,
+  alt: z.string().max(160).optional(),
+  /** CSS object-position, e.g. `"50% 48%"`. */
+  position: z.string().max(40).optional(),
+  /** Optional badge ("Bestseller", "New", …). */
+  badge: z.string().max(40).optional(),
+});
+export type PublicMenuItemMedia = z.infer<typeof publicMenuItemMediaSchema>;
+
 export const publicMenuItemSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -31,6 +133,12 @@ export const publicMenuItemSchema = z.object({
   // Tenant-authored short description (Design Editor). Falls back to the
   // recipe-derived ingredient line when unset.
   description: z.string().max(200).optional(),
+  // Resolved presentation media (config itemMedia → categoryMedia). Purely
+  // cosmetic: ordering and pricing never depend on it.
+  imageUrl: publicMediaUrlSchema.optional(),
+  imageAlt: z.string().max(160).optional(),
+  imagePosition: z.string().max(40).optional(),
+  badge: z.string().max(40).optional(),
   categoryId: z.string().optional(),
   category: z.string(),
   // Normalised, display-ready ingredient names (no raw ids), matching the POS.
@@ -49,14 +157,8 @@ export const publicMenuItemSchema = z.object({
 
 export const publicMenuBrandingSchema = z.object({
   preset: z.enum(["minimal_elegant", "rich_visual", "modern_bistro"]).default("minimal_elegant"),
-  logoUrl: z
-    .string()
-    .refine((value) => /^https?:\/\//.test(value) || /^data:image\//.test(value), "Invalid logo URL")
-    .optional(),
-  heroImageUrl: z
-    .string()
-    .refine((value) => /^https?:\/\//.test(value) || /^data:image\//.test(value), "Invalid hero image URL")
-    .optional(),
+  logoUrl: publicMediaUrlSchema.optional(),
+  heroImageUrl: publicMediaUrlSchema.optional(),
   brandTagline: z.string().max(120).optional(),
   showIngredients: z.boolean().default(true),
   showPrices: z.boolean().default(true),
@@ -93,10 +195,45 @@ export const publicMenuContentSchema = z.object({
   tagline: z.string().max(160).optional(),
   footerNote: z.string().max(240).optional(),
   ctaLabel: z.string().max(40).optional(),
+  // Hero copy. All optional: a tenant/scaffold can supply its own fallback.
+  heroKicker: z.string().max(80).optional(),
+  heroTitle: z.string().max(120).optional(),
+  heroSubtitle: z.string().max(240).optional(),
+  heroBadge: z.string().max(60).optional(),
+  // Menu heading and supporting line.
+  menuTitle: z.string().max(80).optional(),
+  menuSubtitle: z.string().max(180).optional(),
+  // Editorial promo module. Hidden unless the tenant fills it in.
+  promoKicker: z.string().max(80).optional(),
+  promoTitle: z.string().max(120).optional(),
+  promoPrice: z.string().max(24).optional(),
+  promoNote: z.string().max(160).optional(),
+  promoHidden: z.boolean().default(false),
+  // Opening hours rows (label/value) for the footer.
+  hours: z
+    .array(z.object({ label: z.string().max(40), value: z.string().max(40) }))
+    .max(8)
+    .default([]),
+  // Short, human-readable opening note for businesses whose hours are not a
+  // neat weekly grid (e.g. "Aperti tutti i giorni tranne il giovedì").
+  hoursNote: z.string().max(120).optional(),
+  // Local business contact details, rendered by shells that have a footer.
+  // They live here (not on `tenants`) because they are public-menu presentation
+  // and do not require a DB migration.
+  address: z.string().max(160).optional(),
+  phone: z.string().max(40).optional(),
+  email: z.string().max(120).optional(),
+  mapsUrl: publicMediaUrlSchema.optional(),
+  instagramUrl: publicMediaUrlSchema.optional(),
+  facebookUrl: publicMediaUrlSchema.optional(),
+  // Legal/trust copy: allergen disclaimer, service note, etc.
+  allergenNote: z.string().max(200).optional(),
 });
 
 export const publicMenuModuleConfigSchema = publicMenuBrandingSchema.extend({
   categoryOrder: z.array(z.string()).default([]),
+  // Presentation-only overrides for category labels (POS names stay untouched).
+  categoryLabels: z.record(z.string(), z.string().max(40)).default({}),
   hiddenCategoryIds: z.array(z.string()).default([]),
   // Items pulled from the public menu without deleting them (tenant-editable).
   hiddenItemIds: z.array(z.string()).default([]),
@@ -104,6 +241,9 @@ export const publicMenuModuleConfigSchema = publicMenuBrandingSchema.extend({
   soldOutItemIds: z.array(z.string()).default([]),
   // Per-dish short description, keyed by menu item id.
   itemDescriptions: z.record(z.string(), z.string().max(200)).default({}),
+  // Presentation media, keyed by item/category id. `itemMedia` wins.
+  itemMedia: z.record(z.string(), publicMenuItemMediaSchema).default({}),
+  categoryMedia: z.record(z.string(), publicMenuItemMediaSchema).default({}),
   sections: z.array(menuSectionSchema).default(DEFAULT_MENU_SECTIONS),
   content: publicMenuContentSchema.default({}),
 });
@@ -129,11 +269,14 @@ export const publicMenuTenantEditableSchema = z.object({
   accentColor: publicMenuBrandingSchema.shape.accentColor,
   sections: z.array(menuSectionSchema).optional(),
   content: publicMenuContentSchema.optional(),
+  categoryLabels: z.record(z.string(), z.string().max(40)).optional(),
   // Per-dish merchandising.
   featuredItemIds: z.array(z.string()).optional(),
   soldOutItemIds: z.array(z.string()).optional(),
   hiddenItemIds: z.array(z.string()).optional(),
   itemDescriptions: z.record(z.string(), z.string().max(200)).optional(),
+  itemMedia: z.record(z.string(), publicMenuItemMediaSchema).optional(),
+  categoryMedia: z.record(z.string(), publicMenuItemMediaSchema).optional(),
 });
 export type PublicMenuTenantEditable = z.infer<typeof publicMenuTenantEditableSchema>;
 
@@ -150,6 +293,13 @@ export function mergeTenantPublicMenuConfig(
   return publicMenuModuleConfigSchema.parse({
     ...base,
     ...parsedPatch,
+    // Content is a nested object: a patch that only changes the tagline must
+    // not erase the hero/promo/hours the tenant configured earlier.
+    content: { ...base.content, ...(parsedPatch.content ?? {}) },
+    // Media maps are additive: editing one dish must not drop the others.
+    itemMedia: { ...base.itemMedia, ...(parsedPatch.itemMedia ?? {}) },
+    categoryMedia: { ...base.categoryMedia, ...(parsedPatch.categoryMedia ?? {}) },
+    categoryLabels: { ...base.categoryLabels, ...(parsedPatch.categoryLabels ?? {}) },
     // Never let a tenant patch drop operator-pinned structural fields. Per-dish
     // merchandising (featured/soldOut/hidden/descriptions) is tenant-owned and
     // therefore comes from the patch above.
@@ -182,12 +332,7 @@ export const publicMenuResponseSchema = z.object({
     // Scaffolding only: online payment for group orders (Stripe). Off until a
     // tenant/provider wiring exists; the UI shows a disabled slot when false.
     onlinePayments: z.boolean().default(false),
-    takeawayConfig: z.object({
-      minOrderAmount: z.number().nonnegative().default(0),
-      maxItems: z.number().int().positive().default(20),
-      pickupEtaRequired: z.boolean().default(false),
-      allowNotes: z.boolean().default(true),
-    }),
+    takeawayConfig: publicTakeawayConfigSchema,
   }),
   categories: z.array(publicMenuCategorySchema),
   items: z.array(publicMenuItemSchema),
@@ -196,6 +341,43 @@ export const publicMenuResponseSchema = z.object({
 });
 
 // ─── Public Takeaway ───────────────────────────────────────────────────
+
+export const publicTakeawayPickupSlotSchema = z.object({
+  /** ISO instant, e.g. 2026-12-02T19:30:00.000Z. */
+  iso: z.string().datetime(),
+  /** Venue wall-clock time, e.g. "19:30". */
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  /** True for slots after midnight that belong to the previous service day. */
+  nextDay: z.boolean().default(false),
+});
+export type PublicTakeawayPickupSlot = z.infer<typeof publicTakeawayPickupSlotSchema>;
+
+export const publicTakeawayPickupDaySchema = z.object({
+  /** Service date in the venue timezone, YYYY-MM-DD. */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  weekday: z.number().int().min(0).max(6),
+  closed: z.boolean().default(false),
+  slots: z.array(publicTakeawayPickupSlotSchema).default([]),
+});
+export type PublicTakeawayPickupDay = z.infer<typeof publicTakeawayPickupDaySchema>;
+
+export const publicTakeawayPickupSlotsResponseSchema = z.object({
+  timezone: z.string(),
+  generatedAt: z.string().datetime(),
+  days: z.array(publicTakeawayPickupDaySchema),
+});
+export type PublicTakeawayPickupSlotsResponse = z.infer<typeof publicTakeawayPickupSlotsResponseSchema>;
+
+export const publicTakeawayPaymentSchema = z.object({
+  required: z.boolean(),
+  provider: z.enum(["flatpay"]).nullable(),
+  status: z.enum(["not_required", "unpaid", "paid"]),
+  linkUrl: publicMediaUrlSchema.optional(),
+  label: z.string(),
+  note: z.string().optional(),
+  amount: z.number().nonnegative(),
+});
+export type PublicTakeawayPayment = z.infer<typeof publicTakeawayPaymentSchema>;
 
 export const publicTakeawayCreateRequestSchema = z.object({
   items: z.array(orderItemSchema).min(1),
@@ -210,10 +392,12 @@ export const publicTakeawayCreateResponseSchema = z.object({
   order: orderSchema,
   trackingToken: z.string(),
   trackingUrl: z.string(),
+  payment: publicTakeawayPaymentSchema.nullable().default(null),
 });
 
 export const publicTakeawayTrackingResponseSchema = z.object({
   order: orderSchema,
+  payment: publicTakeawayPaymentSchema.nullable().default(null),
 });
 
 // ─── Public Self-Service Order (authoritative server pricing) ───────────

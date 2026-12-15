@@ -84,6 +84,14 @@ export const ghostOrderRemovedPayloadSchema = z.object({
   id: z.string(),
   reason: z.enum(["committed", "discarded", "expired", "table_changed"]),
   orderId: z.string().optional(),
+  // Identità della bozza: permette al POS di riconoscere la propria bozza
+  // anche dopo un remount in cui il binding locale è andato perso.
+  ownerStaffId: z.string().optional(),
+  tableId: z.string().optional(),
+  tableNumber: z.string().optional(),
+  // Righe carrello della bozza risolta: il POS rimuove SOLO queste dal carrello,
+  // preservando eventuali righe aggiunte dopo il commit.
+  cartItemIds: z.array(z.string()).optional(),
 });
 
 /**
