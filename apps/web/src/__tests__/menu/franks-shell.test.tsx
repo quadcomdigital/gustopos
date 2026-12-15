@@ -148,6 +148,20 @@ describe('Franks menu shell', () => {
     expect(screen.getByText('Bestseller')).toBeTruthy();
   });
 
+  it('collassa i piatti senza foto in righe compatte, senza blocco fallback', () => {
+    const photoItem = item({ id: 'm9', name: 'SMASH', imageUrl: '/menu/franks/smash-burger.webp' });
+    const plainItem = item({ id: 'm10', name: 'ACQUA', description: 'Frizzante o naturale' });
+    const { data, actions } = build({ filteredItems: [plainItem, photoItem] });
+    render(<FranksMenuShell data={data} actions={actions} />);
+
+    // Photo dish keeps its tile image; the photo-less one renders as a
+    // compact row (name + description + CTA) with no 4:3 fallback artwork.
+    expect(screen.getByAltText('SMASH')).toBeTruthy();
+    expect(screen.getByText('ACQUA')).toBeTruthy();
+    expect(screen.getByText('Frizzante o naturale')).toBeTruthy();
+    expect(screen.queryByText('Franks · Menu')).toBeNull();
+  });
+
   it('non mostra lo stato ritiro e il logo resta “Meet for Smash”', () => {
     const { data, actions } = build({
       appearance: { ...BASE_APPEARANCE, tagline: 'Benvenuti da Franks' },

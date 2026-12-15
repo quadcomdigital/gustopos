@@ -4,6 +4,7 @@ import type { MenuShellActions, MenuShellData } from '../../../types';
 import { formatPrice } from '../../../lib/display';
 import { itemIsCustomizable } from '../../../lib/customization';
 import { quickAddDefaults } from '../../../lib/modifier-defaults';
+import { resolveFranksItemImage } from '../media';
 import FranksItemCard from './FranksItemCard';
 
 type PublicMenuItem = PublicMenuResponse['items'][number];
@@ -11,10 +12,35 @@ type PublicMenuItem = PublicMenuResponse['items'][number];
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fbda1b] focus-visible:ring-offset-2';
 
-/** Flat, industrial photo grid: every visible dish is the same hard-edged tile. */
+/**
+ * Flat, industrial menu: dishes with a real photo are hard-edged tiles in a
+ * grid; dishes without one collapse to compact rows (name, curated
+ * description, price, CTA) instead of spending a full 4:3 block on branded
+ * fallback artwork. Relative order is preserved inside each group, and the
+ * photo group renders first so hero dishes lead the filtered view. The
+ * collapsed rows are height-cheap: a drinks list (mostly photo-less) fits
+ * several times more entries per screen than the tile grid did.
+ */
 export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions: MenuShellActions }) {
   const { appearance, filteredItems } = data;
   const items: PublicMenuItem[] = filteredItems;
+  const withPhoto = items.filter((item) => resolveFranksItemImage(item));
+  const withoutPhoto = items.filter((item) => !resolveFranksItemImage(item));
+
+  const renderCard = (item: PublicMenuItem, orientation: 'tile' | 'row') => (
+    <FranksItemCard
+      key={item.id}
+      item={item}
+      appearance={appearance}
+      formatPrice={(value) => formatPrice(appearance.currency, value)}
+      quickAdd={quickAddDefaults(item, data.menu.categoryModifierPools)}
+      onQuickAdd={() => actions.onQuickAdd(item)}
+      onCustomize={() => actions.onCustomizeItem(item)}
+      takeawayEnabled={actions.takeawayEnabled}
+      customizable={itemIsCustomizable(item, data.menu.categoryModifierPools)}
+      orientation={orientation}
+    />
+  );
 
   return (
     <section aria-label="Menu" className="pt-7">
@@ -39,24 +65,18 @@ export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 pt-7 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((item) => {
-            const quickAdd = quickAddDefaults(item, data.menu.categoryModifierPools);
-            return (
-              <FranksItemCard
-                key={item.id}
-                item={item}
-                appearance={appearance}
-                formatPrice={(value) => formatPrice(appearance.currency, value)}
-                quickAdd={quickAdd}
-                onQuickAdd={() => actions.onQuickAdd(item)}
-                onCustomize={() => actions.onCustomizeItem(item)}
-                takeawayEnabled={actions.takeawayEnabled}
-                customizable={itemIsCustomizable(item, data.menu.categoryModifierPools)}
-              />
-            );
-          })}
-        </div>
+        <>
+          {withPhoto.length > 0 && (
+            <div className="grid grid-cols-1 gap-5 pt-7 sm:grid-cols-2 lg:grid-cols-3">
+              {withPhoto.map((item) => renderCard(item, 'tile'))}
+            </div>
+          )}
+          {withoutPhoto.length > 0 && (
+            <div className={`border-t-2 border-[#11110f] ${withPhoto.length > 0 ? 'mt-10' : 'mt-7'}`}>
+              {withoutPhoto.map((item) => renderCard(item, 'row'))}
+            </div>
+          )}
+        </>
       )}
     </section>
   );
