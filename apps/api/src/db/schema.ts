@@ -302,6 +302,13 @@ export const orders = pgTable("orders", {
   // Order-level free text ("citofono 3B", "allergia alle noci"): entered by the
   // guest at checkout, read by staff in the approval queue and the kitchen.
   notes: text("notes"),
+  // Public takeaway payment stub: staff verify the Flatpay link manually.
+  // Normal POS orders stay `not_required`; public drafts may start `unpaid`.
+  paymentStatus: text("payment_status").notNull().default("not_required"),
+  paymentProvider: text("payment_provider"),
+  paymentReference: text("payment_reference"),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  paidByStaffId: text("paid_by_staff_id").references(() => staff.id, { onDelete: "set null" }),
   reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   reviewedByStaffId: text("reviewed_by_staff_id").references(() => staff.id, { onDelete: "set null" }),
   rejectionReason: text("rejection_reason"),

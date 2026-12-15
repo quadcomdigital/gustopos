@@ -10,12 +10,14 @@ import type {
   TenantUpdateRequest,
   CourseRoundsConfig,
   PublicMenuModuleConfig,
+  PublicTakeawayConfig,
 } from "@gustopos/shared";
 import {
   moduleKeySchema,
   courseRoundsConfigSchema,
   normalizePublicMenuConfig,
   mergeTenantPublicMenuConfig,
+  normalizePublicTakeawayConfig,
   tenantCreateRequestSchema,
   tenantModuleConfigUpsertRequestSchema,
   tenantModuleToggleRequestSchema,
@@ -253,11 +255,36 @@ export class TenantService {
 
   async upsertTenantModuleConfig(tenantId: string, payload: TenantModuleConfigUpsertRequest): Promise<TenantModuleConfig> {
     const parsed = tenantModuleConfigUpsertRequestSchema.parse(payload);
+    // The superadmin builder posts a partial `public_menu` config; replacing
+    // the stored object outright would reset every field it did not send
+    // (sections, merchandising, media, content). Merge onto the existing
+    // config before normalising so omitted keys keep their previous value.
+    const publicMenuBase =
+      parsed.moduleKey === "public_menu"
+        ? ((await this.getTenantModuleConfig(tenantId, "public_menu"))?.config ?? {})
+        : {};
+    const takeawayBase =
+      parsed.moduleKey === "public_takeaway"
+        ? normalizePublicTakeawayConfig((await this.getTenantModuleConfig(tenantId, "public_takeaway"))?.config ?? {})
+        : null;
     const config = parsed.moduleKey === "course_rounds"
       ? courseRoundsConfigSchema.parse(parsed.config)
       : parsed.moduleKey === "public_menu"
-        ? normalizePublicMenuConfig(parsed.config)
-        : parsed.config;
+        ? normalizePublicMenuConfig({ ...publicMenuBase, ...parsed.config })
+        : parsed.moduleKey === "public_takeaway" && takeawayBase
+          ? normalizePublicTakeawayConfig({
+              ...takeawayBase,
+              ...(parsed.config as Record<string, unknown>),
+              pickup: {
+                ...takeawayBase.pickup,
+                ...((parsed.config as { pickup?: Record<string, unknown> }).pickup ?? {}),
+              },
+              payment: {
+                ...takeawayBase.payment,
+                ...((parsed.config as { payment?: Record<string, unknown> }).payment ?? {}),
+              },
+            })
+          : parsed.config;
     const now = new Date();
 
     const existing = await db
@@ -305,7 +332,9 @@ export class TenantService {
         ? courseRoundsConfigSchema.parse(JSON.parse(row.config))
         : parsed.moduleKey === "public_menu"
           ? normalizePublicMenuConfig(JSON.parse(row.config))
-          : JSON.parse(row.config),
+          : parsed.moduleKey === "public_takeaway"
+            ? normalizePublicTakeawayConfig(JSON.parse(row.config))
+            : JSON.parse(row.config),
       updatedAt: row.updatedAt.toISOString(),
     };
   }
@@ -329,6 +358,33 @@ export class TenantService {
   async getPublicMenuConfig(tenantId: string): Promise<PublicMenuModuleConfig> {
     const config = await this.getTenantModuleConfig(tenantId, "public_menu");
     return normalizePublicMenuConfig(config?.config ?? {});
+  }
+
+  async getPublicTakeawayConfig(tenantId: string): Promise<PublicTakeawayConfig> {
+    const config = await this.getTenantModuleConfig(tenantId, "public_takeaway");
+    return normalizePublicTakeawayConfig(config?.config ?? {});
+  }
+
+  async upsertTenantPublicTakeawayConfig(tenantId: string, patch: unknown): Promise<PublicTakeawayConfig> {
+    const existing = await this.getPublicTakeawayConfig(tenantId);
+    const input = (patch ?? {}) as Record<string, unknown>;
+    const merged = normalizePublicTakeawayConfig({
+      ...existing,
+      ...input,
+      pickup: {
+        ...existing.pickup,
+        ...((input.pickup as Record<string, unknown> | undefined) ?? {}),
+      },
+      payment: {
+        ...existing.payment,
+        ...((input.payment as Record<string, unknown> | undefined) ?? {}),
+      },
+    });
+    const saved = await this.upsertTenantModuleConfig(tenantId, {
+      moduleKey: "public_takeaway",
+      config: merged,
+    });
+    return normalizePublicTakeawayConfig(saved.config);
   }
 
   async getTenantModuleConfig(tenantId: string, moduleKey: ModuleKey): Promise<TenantModuleConfig | null> {

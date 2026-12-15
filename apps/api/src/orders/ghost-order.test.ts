@@ -65,6 +65,35 @@ test("ghost removal payload only accepts known reasons", () => {
   assert.throws(() => ghostOrderRemovedPayloadSchema.parse({ id: "gho_1", reason: "something_else" }));
 });
 
+test("ghost removal payload carries the POS cart identities when present", () => {
+  const legacy = ghostOrderRemovedPayloadSchema.parse({ id: "gho_1", reason: "committed" });
+  assert.equal(legacy.orderId, undefined);
+  assert.equal(legacy.cartItemIds, undefined);
+
+  const enriched = ghostOrderRemovedPayloadSchema.parse({
+    id: "gho_1",
+    reason: "committed",
+    orderId: "ord_1",
+    ownerStaffId: "s_1",
+    tableId: "tbl_1",
+    tableNumber: "5",
+    cartItemIds: ["ci_1"],
+  });
+  assert.equal(enriched.orderId, "ord_1");
+  assert.equal(enriched.ownerStaffId, "s_1");
+  assert.equal(enriched.tableId, "tbl_1");
+  assert.equal(enriched.tableNumber, "5");
+  assert.deepEqual(enriched.cartItemIds, ["ci_1"]);
+
+  assert.throws(() =>
+    ghostOrderRemovedPayloadSchema.parse({
+      id: "gho_1",
+      reason: "committed",
+      cartItemIds: [1],
+    }),
+  );
+});
+
 test("ghost order schema round-trips the server snapshot", () => {
   const ghost = ghostOrderSchema.parse({
     id: "gho_1",

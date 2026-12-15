@@ -33,6 +33,8 @@ import {
   publicTakeawayCreateRequestSchema,
   publicTakeawayCreateResponseSchema,
   publicTakeawayTrackingResponseSchema,
+  publicTakeawayPickupSlotsResponseSchema,
+  normalizePublicTakeawayConfig,
   publicMenuResponseSchema,
   publicOrderPricedLineSchema,
   type PublicOrderLine,
@@ -207,6 +209,7 @@ import { resolveStationItemName } from "../orders/ticket-names";
 import { EscPosBuilder, RECEIPT_WIDTH, padRight, formatRomeTime, formatRomeDateTime, orderStationTicketItems, selectStationTicketItems, isValidLogoRaster } from "./utils/escpos-builder";
 import { parsePrintAreas as parsePrintAreasUtil } from "./utils/json-parsers";
 import { formatIngredientOverrides } from "./utils/order-labels";
+import { generatePickupDays, pickupSlotIsAvailable } from "./utils/pickup-slots";
 import {
   freeTableByNumberTx,
   lockTableTx,
@@ -819,7 +822,11 @@ export class AppRepository {
       const time = formatRomeTime(scheduledDate);
       // Delivery/pickup time is the single most time-critical element for
       // asporto/delivery: print it at "GRANDE x2" (double width + height).
-      ep.doubleSize(true).line(`Consegna ${time}`).doubleSize(false);
+      const scheduleLabel = order.orderType === "takeaway" ? "Ritiro" : "Consegna";
+      ep.doubleSize(true).line(`${scheduleLabel} ${time}`).doubleSize(false);
+    }
+    if (order.orderType === "takeaway" && order.paymentStatus === "paid") {
+      ep.line("PAGATO");
     }
     ep.line();
 
@@ -2005,6 +2012,10 @@ export class AppRepository {
         status: row.status,
         timestamp: row.timestamp.toISOString(),
         staffId: row.staffId,
+        paymentStatus: row.paymentStatus,
+        paymentProvider: row.paymentProvider ?? undefined,
+        paymentReference: row.paymentReference ?? undefined,
+        paidAt: row.paidAt?.toISOString(),
       });
     });
 
@@ -2141,19 +2152,15 @@ export class AppRepository {
     const branding = publicMenuBrandingSchema.parse(menuConfig);
 
     const takeawayConfigRaw = takeawayConfigRows[0]?.config;
-    let takeawayConfig: {
-      minOrderAmount?: number;
-      maxItems?: number;
-      pickupEtaRequired?: boolean;
-      allowNotes?: boolean;
-    } = {};
+    let takeawayConfig: unknown = {};
     if (takeawayConfigRaw) {
       try {
-        takeawayConfig = JSON.parse(takeawayConfigRaw) as typeof takeawayConfig;
+        takeawayConfig = JSON.parse(takeawayConfigRaw);
       } catch {
         takeawayConfig = {};
       }
     }
+    const publicTakeawayConfig = normalizePublicTakeawayConfig(takeawayConfig);
 
     // Resolve component names so the public menu shows human-readable recipe
     // entries (exactly like the POS) instead of raw inventory/prep/bom ids.
@@ -2318,6 +2325,10 @@ export class AppRepository {
       });
 
     const visibleCategoryIds = new Set(visibleCategories.map((row) => row.id));
+    const categoryLabelByName = new Map(
+      visibleCategories.map((row) => [row.name, menuConfig.categoryLabels[row.id] ?? row.name]),
+    );
+    const categoryIdByName = new Map(visibleCategories.map((row) => [row.name, row.id]));
 
     const catPoolsByCategoryCache = new Map<string, Array<z.infer<typeof categoryModifierPoolSchema>>>();
     const categoryPoolsFor = (categoryId: string): Array<z.infer<typeof categoryModifierPoolSchema>> => {
@@ -2351,23 +2362,41 @@ export class AppRepository {
 
     const publicItems = menuRows
       .filter((row) => (!row.categoryId || visibleCategoryIds.has(row.categoryId)) && !hiddenItems.has(row.id))
-      .map((row) => ({
-        id: row.id,
-        name: row.name,
-        price: Number(row.price),
-        description: menuConfig.itemDescriptions[row.id],
-        categoryId: row.categoryId ?? undefined,
-        category: row.category,
-        ingredients: ingredientsByMenuId.get(row.id) ?? [],
-        recipe: recipeByMenuId.get(row.id) ?? [],
-        bomIds: bomByMenuId.get(row.id) ?? [],
-        stationId: row.stationId,
-        referenceId: row.referenceId,
-        printAreas: parsePrintAreas(row.printAreas),
-        isFeatured: featuredItems.has(row.id),
-        isSoldOut: soldOutItems.has(row.id),
-        modifierGroups: modifierGroupsByMenuId.get(row.id) ?? [],
-      }))
+      .map((row) => {
+        // Some imported catalogue rows only carry the category name, not the
+        // id. Resolve it so the public category filter still works and the
+        // presentation label is applied consistently.
+        const resolvedCategoryId = row.categoryId ?? categoryIdByName.get(row.category);
+        // Presentation media: a per-dish override wins over the category
+        // default. Missing media is valid — the shell falls back to its own
+        // branded artwork.
+        const media =
+          menuConfig.itemMedia[row.id] ??
+          (resolvedCategoryId ? menuConfig.categoryMedia[resolvedCategoryId] : undefined);
+        return {
+          id: row.id,
+          name: row.name,
+          price: Number(row.price),
+          description: menuConfig.itemDescriptions[row.id],
+          categoryId: resolvedCategoryId,
+          category: resolvedCategoryId
+            ? (menuConfig.categoryLabels[resolvedCategoryId] ?? row.category)
+            : (categoryLabelByName.get(row.category) ?? row.category),
+          ingredients: ingredientsByMenuId.get(row.id) ?? [],
+          recipe: recipeByMenuId.get(row.id) ?? [],
+          bomIds: bomByMenuId.get(row.id) ?? [],
+          stationId: row.stationId,
+          referenceId: row.referenceId,
+          printAreas: parsePrintAreas(row.printAreas),
+          isFeatured: featuredItems.has(row.id),
+          isSoldOut: soldOutItems.has(row.id),
+          modifierGroups: modifierGroupsByMenuId.get(row.id) ?? [],
+          imageUrl: media?.url,
+          imageAlt: media?.url ? media.alt ?? row.name : undefined,
+          imagePosition: media?.position,
+          badge: media?.badge,
+        };
+      })
       .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured) || a.name.localeCompare(b.name));
 
     return publicMenuResponseSchema.parse({
@@ -2390,16 +2419,11 @@ export class AppRepository {
           enabledModules.includes("kitchen"),
         // Stripe scaffolding: no tenant/provider wiring yet, so always off.
         onlinePayments: false,
-        takeawayConfig: {
-          minOrderAmount: typeof takeawayConfig.minOrderAmount === "number" ? takeawayConfig.minOrderAmount : 0,
-          maxItems: typeof takeawayConfig.maxItems === "number" ? takeawayConfig.maxItems : 20,
-          pickupEtaRequired: takeawayConfig.pickupEtaRequired === true,
-          allowNotes: takeawayConfig.allowNotes !== false,
-        },
+        takeawayConfig: publicTakeawayConfig,
       },
       categories: visibleCategories.map((row) => ({
         id: row.id,
-        name: row.name,
+        name: menuConfig.categoryLabels[row.id] ?? row.name,
         stationId: row.stationId,
         referenceId: row.referenceId,
         printAreas: parsePrintAreas(row.printAreas),
@@ -3110,12 +3134,18 @@ export class AppRepository {
           ticketNumber: row.ticketNumber ?? undefined,
           customerName: row.customerName ?? undefined,
           customerId: row.customerId ?? undefined,
+          customerPhone: row.customerPhone ?? undefined,
+          scheduledFor: row.pickupEta?.toISOString(),
           items: mappedItems,
           total: Number(row.total),
           status: row.status,
           timestamp: row.timestamp.toISOString(),
           staffId: row.staffId,
           approvalStatus: row.approvalStatus,
+          paymentStatus: row.paymentStatus,
+          paymentProvider: row.paymentProvider ?? undefined,
+          paymentReference: row.paymentReference ?? undefined,
+          paidAt: row.paidAt?.toISOString(),
           notes: row.notes ?? undefined,
         }),
         sessionId: row.groupSessionId ?? undefined,
@@ -3193,6 +3223,11 @@ export class AppRepository {
     pickupEta: Date | null;
     notes: string | null;
     groupSessionId: string | null;
+    orderType: string;
+    paymentStatus: string;
+    paymentProvider: string | null;
+    paymentReference: string | null;
+    paidAt: Date | null;
   }> {
     const orderRows = await db
       .select()
@@ -3224,6 +3259,10 @@ export class AppRepository {
       customerPhone: string | null;
       pickupEta: Date | null;
       notes: string | null;
+      paymentStatus: string;
+      paymentProvider: string | null;
+      paymentReference: string | null;
+      paidAt: Date | null;
     };
     staffId: string;
   }): Promise<{ order: Order; inventory: Ingredient[] }> {
@@ -3252,10 +3291,56 @@ export class AppRepository {
       customerPhone: draft.customerPhone ?? undefined,
       pickupEta: draft.pickupEta?.toISOString(),
       staffId,
+      paymentStatus: draft.paymentStatus as "not_required" | "unpaid" | "paid",
+      paymentProvider: draft.paymentProvider ?? undefined,
+      paymentReference: draft.paymentReference ?? undefined,
+      paidAt: draft.paidAt?.toISOString(),
       // The guest's note must survive approval: it is part of what the kitchen
       // needs to see on the ticket.
       notes: draft.notes ?? undefined,
     });
+  }
+
+  /**
+   * Manual Flatpay stub: staff confirm they saw the payment on the provider
+   * portal. No money is captured here; the order stays a draft until approval.
+   */
+  async markPublicTakeawayPaymentVerified(params: {
+    orderId: string;
+    staffId: string;
+    reference?: string;
+  }): Promise<Order> {
+    const tenantId = getTenantIdOrDefault();
+    const draft = await this.getPendingDraftOrThrow(params.orderId, tenantId);
+    if (draft.orderType !== "takeaway") {
+      throw new Error("Only public takeaway drafts have a payment link");
+    }
+    if (draft.paymentStatus === "not_required") {
+      throw new Error("This order does not require online payment");
+    }
+    if (draft.paymentStatus !== "paid") {
+      const paidAt = new Date();
+      await withTenantTx(async (tx) => {
+        await tx
+          .update(orders)
+          .set({
+            paymentStatus: "paid",
+            paymentReference: params.reference?.trim() || null,
+            paidAt,
+            paidByStaffId: params.staffId,
+          })
+          .where(and(eq(orders.tenantId, tenantId), eq(orders.id, params.orderId)));
+      });
+      await this.logTenantAudit({
+        tenantId,
+        actor: `staff:${params.staffId}`,
+        event: "public_takeaway_payment_verified",
+        payload: { orderId: params.orderId, reference: params.reference?.trim() || null },
+      });
+    }
+    const order = await this.getOrderById(params.orderId);
+    if (!order) throw new Error("Order draft not found after payment verification");
+    return order;
   }
 
   /**
@@ -3275,6 +3360,10 @@ export class AppRepository {
     const draft = await this.getPendingDraftOrThrow(orderId, tenantId);
     const sessionId = draft.groupSessionId ?? undefined;
     const reviewedAt = new Date();
+
+    if (action === "approve" && draft.orderType === "takeaway" && draft.paymentStatus === "unpaid") {
+      throw new Error("Payment not verified: the order cannot be printed yet");
+    }
 
     if (action === "reject") {
       await withTenantTx(async (tx) => {
@@ -3637,6 +3726,40 @@ export class AppRepository {
     return this.getPublicMenu(tenant.slug);
   }
 
+  async getPublicTakeawayPickupSlots(tenantSlug: string): Promise<z.infer<typeof publicTakeawayPickupSlotsResponseSchema>> {
+    const tenantRows = await db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.slug, tenantSlug))
+      .limit(1);
+    const tenant = tenantRows[0];
+    if (!tenant) throw new Error("Tenant not found for pickup slots");
+
+    await this.assertPublicTakeawayEnabled(tenant.id);
+
+    const configRows = await db
+      .select()
+      .from(tenantModuleConfigs)
+      .where(and(eq(tenantModuleConfigs.tenantId, tenant.id), eq(tenantModuleConfigs.moduleKey, "public_takeaway")))
+      .limit(1);
+    let rawConfig: unknown = {};
+    if (configRows[0]?.config) {
+      try {
+        rawConfig = JSON.parse(configRows[0].config);
+      } catch {
+        rawConfig = {};
+      }
+    }
+    const config = normalizePublicTakeawayConfig(rawConfig);
+    const days = generatePickupDays(config.pickup, new Date(), { includePreviousServiceDay: true });
+
+    return publicTakeawayPickupSlotsResponseSchema.parse({
+      timezone: config.pickup.timezone,
+      generatedAt: new Date().toISOString(),
+      days,
+    });
+  }
+
   async createPublicTakeawayOrder(
     tenantSlug: string,
     payload: PublicTakeawayCreateRequest,
@@ -3662,32 +3785,29 @@ export class AppRepository {
       .where(and(eq(tenantModuleConfigs.tenantId, tenant.id), eq(tenantModuleConfigs.moduleKey, "public_takeaway")))
       .limit(1);
     const configRaw = takeawayConfigRows[0]?.config;
-    let config: {
-      minOrderAmount?: number;
-      maxItems?: number;
-      pickupEtaRequired?: boolean;
-      allowNotes?: boolean;
-    } = {};
+    let rawConfig: unknown = {};
     if (configRaw) {
       try {
-        config = JSON.parse(configRaw) as typeof config;
+        rawConfig = JSON.parse(configRaw);
       } catch {
-        config = {};
+        rawConfig = {};
       }
     }
+    const config = normalizePublicTakeawayConfig(rawConfig);
 
-    if (typeof config.maxItems === "number") {
-      const itemCount = parsed.items.reduce((sum, item) => sum + item.quantity, 0);
-      if (itemCount > config.maxItems) {
-        throw new Error(`Takeaway max items exceeded (${config.maxItems})`);
-      }
+    const itemCount = parsed.items.reduce((sum, item) => sum + item.quantity, 0);
+    if (itemCount > config.maxItems) {
+      throw new Error(`Takeaway max items exceeded (${config.maxItems})`);
     }
 
     if (config.pickupEtaRequired && !parsed.pickupEta) {
       throw new Error("Takeaway pickup ETA is required");
     }
+    if (parsed.pickupEta && config.pickup.enabled && !pickupSlotIsAvailable(config.pickup, parsed.pickupEta)) {
+      throw new Error("Selected pickup time is not available");
+    }
 
-    if (config.allowNotes === false && parsed.notes) {
+    if (!config.allowNotes && parsed.notes) {
       throw new Error("Takeaway notes are disabled for this tenant");
     }
 
@@ -3701,9 +3821,20 @@ export class AppRepository {
     }));
     const priced = await this.pricePublicOrderLines(tenant.id, requestedLines);
 
-    if (typeof config.minOrderAmount === "number" && priced.total < config.minOrderAmount) {
+    if (priced.total < config.minOrderAmount) {
       throw new Error(`Takeaway minimum order is ${config.minOrderAmount.toFixed(2)}`);
     }
+    const payment = config.payment.provider === "flatpay" && config.payment.linkUrl
+      ? {
+          required: config.payment.requireBeforePickup,
+          provider: "flatpay" as const,
+          status: config.payment.requireBeforePickup ? "unpaid" as const : "not_required" as const,
+          linkUrl: config.payment.linkUrl,
+          label: config.payment.label,
+          note: config.payment.note,
+          amount: priced.total,
+        }
+      : null;
 
     // A public takeaway order is a DRAFT: exactly like a group order, nothing is
     // printed, deducted, sent to the kitchen or charged until a waiter/admin
@@ -3723,6 +3854,8 @@ export class AppRepository {
       timestamp: new Date().toISOString(),
       staffId,
       approvalStatus: "pending_approval",
+      paymentStatus: payment?.status ?? "not_required",
+      paymentProvider: payment?.provider,
       notes: parsed.notes,
     });
 
@@ -3742,6 +3875,8 @@ export class AppRepository {
         timestamp: new Date(draftOrder.timestamp),
         staffId: draftOrder.staffId,
         approvalStatus: "pending_approval",
+        paymentStatus: draftOrder.paymentStatus,
+        paymentProvider: draftOrder.paymentProvider ?? null,
         notes: parsed.notes ?? null,
       });
 
@@ -3783,6 +3918,7 @@ export class AppRepository {
       order: draftOrder,
       trackingToken,
       trackingUrl: `/api/public/${tenant.slug}/takeaway/orders/${draftOrder.id}/track?token=${trackingToken}`,
+      payment,
     });
   }
 
@@ -3838,6 +3974,36 @@ export class AppRepository {
       .from(orderItems)
       .where(and(eq(orderItems.tenantId, tenant.id), eq(orderItems.orderId, orderId)));
 
+    const configRows = await db
+      .select()
+      .from(tenantModuleConfigs)
+      .where(and(eq(tenantModuleConfigs.tenantId, tenant.id), eq(tenantModuleConfigs.moduleKey, "public_takeaway")))
+      .limit(1);
+    let rawConfig: unknown = {};
+    if (configRows[0]?.config) {
+      try {
+        rawConfig = JSON.parse(configRows[0].config);
+      } catch {
+        rawConfig = {};
+      }
+    }
+    const config = normalizePublicTakeawayConfig(rawConfig);
+    const payment = config.payment.provider === "flatpay" && config.payment.linkUrl
+      ? {
+          required: config.payment.requireBeforePickup,
+          provider: "flatpay" as const,
+          status: row.paymentStatus === "paid"
+            ? "paid" as const
+            : row.paymentStatus === "not_required"
+              ? "not_required" as const
+              : "unpaid" as const,
+          linkUrl: config.payment.linkUrl,
+          label: config.payment.label,
+          note: config.payment.note,
+          amount: Number(row.total),
+        }
+      : null;
+
     const order = orderSchema.parse({
       id: row.id,
       orderType: row.orderType,
@@ -3845,6 +4011,8 @@ export class AppRepository {
       ticketNumber: row.ticketNumber ?? undefined,
       customerName: row.customerName ?? undefined,
       customerId: row.customerId ?? undefined,
+      customerPhone: row.customerPhone ?? undefined,
+      scheduledFor: row.pickupEta?.toISOString(),
       items: itemsRows.map((item) => ({
         id: item.menuItemId,
         orderItemId: item.id,
@@ -3863,9 +4031,14 @@ export class AppRepository {
       // a public takeaway order stays a draft until staff approves it.
       approvalStatus: row.approvalStatus,
       rejectionReason: row.rejectionReason ?? undefined,
+      paymentStatus: row.paymentStatus,
+      paymentProvider: row.paymentProvider ?? undefined,
+      paymentReference: row.paymentReference ?? undefined,
+      paidAt: row.paidAt?.toISOString(),
+      notes: row.notes ?? undefined,
     });
 
-    return publicTakeawayTrackingResponseSchema.parse({ order });
+    return publicTakeawayTrackingResponseSchema.parse({ order, payment });
   }
 
   async trackPublicFunnelEvent(tenantSlug: string, payload: PublicFunnelEventRequest): Promise<void> {
@@ -4262,6 +4435,10 @@ export class AppRepository {
         status: order.status,
         timestamp: new Date(order.timestamp),
         staffId: order.staffId,
+        paymentStatus: order.paymentStatus ?? "not_required",
+        paymentProvider: order.paymentProvider ?? null,
+        paymentReference: order.paymentReference ?? null,
+        paidAt: order.paidAt ? new Date(order.paidAt) : null,
         notes: order.notes ?? null,
       });
 
@@ -6141,6 +6318,10 @@ export class AppRepository {
       staffId: orderRow.staffId,
       approvalStatus: orderRow.approvalStatus,
       rejectionReason: orderRow.rejectionReason ?? undefined,
+      paymentStatus: orderRow.paymentStatus,
+      paymentProvider: orderRow.paymentProvider ?? undefined,
+      paymentReference: orderRow.paymentReference ?? undefined,
+      paidAt: orderRow.paidAt?.toISOString(),
       notes: orderRow.notes ?? undefined,
     });
   }

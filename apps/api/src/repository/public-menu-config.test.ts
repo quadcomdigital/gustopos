@@ -7,6 +7,7 @@ import {
   normalizePublicMenuConfig,
   mergeTenantPublicMenuConfig,
   publicMenuModuleConfigSchema,
+  normalizePublicTakeawayConfig,
 } from "@gustopos/shared";
 
 /**
@@ -144,7 +145,7 @@ test("legacy flat config is normalised with sections and defaults", () => {
   assert.equal(config.accentColor, "#ff0000");
   assert.equal(config.showPrices, false);
   assert.ok(config.sections.length > 0, "sections default is applied");
-  assert.deepEqual(config.content, {});
+  assert.deepEqual(config.content, { promoHidden: false, hours: [] });
 });
 
 test("empty config yields schema defaults", () => {
@@ -152,6 +153,35 @@ test("empty config yields schema defaults", () => {
   assert.equal(config.preset, "minimal_elegant");
   assert.equal(config.accentColor, "#0f172a");
   assert.equal(publicMenuModuleConfigSchema.parse({}).sections.length > 0, true);
+});
+
+test("tenant merge adds category labels without dropping existing ones", () => {
+  const stored = {
+    categoryLabels: { cat_burgers: "BURGERS" },
+  };
+  const merged = mergeTenantPublicMenuConfig(stored, {
+    categoryLabels: { cat_msf5kvxd: "COCKTAIL" },
+  } as Record<string, unknown>);
+  assert.deepEqual(merged.categoryLabels, {
+    cat_burgers: "BURGERS",
+    cat_msf5kvxd: "COCKTAIL",
+  });
+});
+
+test("tenant merge accepts public footer contact details", () => {
+  const merged = mergeTenantPublicMenuConfig({}, {
+    content: {
+      address: "Via Falcone e Borsellino, 101",
+      phone: "+39 328 174 5730",
+      hoursNote: "Aperti tutta la settimana tranne il giovedì",
+      allergenNote: "Per allergie o intolleranze chiedi al personale.",
+      instagramUrl: "https://www.instagram.com/franksmeetforfriends/",
+    },
+  } as Record<string, unknown>);
+  assert.equal(merged.content.address, "Via Falcone e Borsellino, 101");
+  assert.equal(merged.content.phone, "+39 328 174 5730");
+  assert.equal(merged.content.hoursNote, "Aperti tutta la settimana tranne il giovedì");
+  assert.equal(merged.content.instagramUrl, "https://www.instagram.com/franksmeetforfriends/");
 });
 
 test("tenant merge preserves superadmin-only structural fields", () => {
@@ -199,4 +229,21 @@ test("per-dish fields default to empty without a patch", () => {
 
 test("tenant merge rejects unknown/invalid values", () => {
   assert.throws(() => mergeTenantPublicMenuConfig({}, { accentColor: "not-a-color" }));
+});
+
+test("takeaway config defaults keep a safe pickup schedule and no payment", () => {
+  const config = normalizePublicTakeawayConfig({});
+  assert.equal(config.pickup.enabled, true);
+  assert.equal(config.pickup.timezone, "Europe/Rome");
+  assert.equal(config.pickup.slotMinutes, 15);
+  assert.equal(config.pickup.weekly.length, 7);
+  assert.equal(config.payment.provider, "none");
+});
+
+test("a Flatpay provider without a link is inert", () => {
+  const config = normalizePublicTakeawayConfig({
+    payment: { provider: "flatpay", requireBeforePickup: true },
+  });
+  assert.equal(config.payment.provider, "none");
+  assert.equal(config.payment.requireBeforePickup, true);
 });

@@ -103,6 +103,8 @@ import {
   publicFunnelEventResponseSchema,
   publicTakeawayCreateRequestSchema,
   publicTakeawayTrackingResponseSchema,
+  publicTakeawayPickupSlotsResponseSchema,
+  orderPaymentVerificationRequestSchema,
   groupOrderCreateSessionRequestSchema,
   groupOrderCreateSessionResponseSchema,
   groupOrderJoinSessionRequestSchema,
@@ -270,6 +272,8 @@ import {
   type PublicTakeawayCreateRequest,
   type PublicTakeawayCreateResponse,
   type PublicTakeawayTrackingResponse,
+  type PublicTakeawayPickupSlotsResponse,
+  type PublicTakeawayConfig,
   type GroupOrderCreateSessionRequest,
   type GroupOrderCreateSessionResponse,
   type GroupOrderJoinSessionRequest,
@@ -594,6 +598,35 @@ export class AppController {
     }
     const patch = publicMenuTenantEditableSchema.partial().parse(payload ?? {});
     const config = await this.tenantService.upsertTenantPublicMenuConfig(tenantId, patch);
+    return { config };
+  }
+
+  @Get("takeaway/config")
+  @Roles("admin", "waiter")
+  @RequiresModule("public_takeaway")
+  async getPublicTakeawayConfig(@Req() request: AuthenticatedRequest): Promise<{ config: PublicTakeawayConfig }> {
+    const tenantId = request.user?.tenantId;
+    if (!tenantId) {
+      throw new UnauthorizedException("Missing tenant context");
+    }
+    const config = await this.tenantService.getPublicTakeawayConfig(tenantId);
+    return { config };
+  }
+
+  @Put("takeaway/config")
+  @Roles("admin")
+  @RequiresModule("public_takeaway")
+  async updatePublicTakeawayConfig(
+    @Req() request: AuthenticatedRequest,
+    @Body() payload: unknown,
+  ): Promise<{ config: PublicTakeawayConfig }> {
+    const tenantId = request.user?.tenantId;
+    if (!tenantId) {
+      throw new UnauthorizedException("Missing tenant context");
+    }
+    // The service merges nested pickup/payment objects onto the stored config,
+    // so a partial save cannot reset the weekly schedule or the Flatpay link.
+    const config = await this.tenantService.upsertTenantPublicTakeawayConfig(tenantId, payload ?? {});
     return { config };
   }
 
@@ -2614,6 +2647,24 @@ export class AppController {
     return (request.user?.permissions ?? []).includes("ghost_orders:commit");
   }
 
+  private ghostRemovalPayload(
+    ghost: GhostOrder,
+    reason: "committed" | "discarded",
+    orderId?: string,
+  ) {
+    return {
+      id: ghost.id,
+      reason,
+      ...(orderId ? { orderId } : {}),
+      ownerStaffId: ghost.ownerStaffId,
+      tableId: ghost.tableId,
+      tableNumber: ghost.tableNumber,
+      ...(ghost.items.length > 0
+        ? { cartItemIds: ghost.items.map((item) => item.cartItemId) }
+        : {}),
+    };
+  }
+
   private isGhostError(error: unknown): boolean {
     return (
       error instanceof GhostOrderNotFoundError ||
@@ -2703,10 +2754,10 @@ export class AppController {
     if (updated.status === "open") {
       await this.realtimeGateway.emit(socketEvents.ghostOrderUpdated, updated);
     } else {
-      await this.realtimeGateway.emit(socketEvents.ghostOrderRemoved, {
-        id: updated.id,
-        reason: "discarded",
-      });
+      await this.realtimeGateway.emit(
+        socketEvents.ghostOrderRemoved,
+        this.ghostRemovalPayload(updated, "discarded"),
+      );
     }
     return updated;
   }
@@ -2734,10 +2785,10 @@ export class AppController {
     } catch (error) {
       this.throwGhostError(error);
     }
-    await this.realtimeGateway.emit(socketEvents.ghostOrderRemoved, {
-      id: discarded.id,
-      reason: "discarded",
-    });
+    await this.realtimeGateway.emit(
+      socketEvents.ghostOrderRemoved,
+      this.ghostRemovalPayload(discarded, "discarded"),
+    );
     this.auditLogService.log("ghost_order.discarded", {
       targetId: discarded.id,
       details: { tableId: discarded.tableId, reason: parsed.reason ?? null },
@@ -2786,11 +2837,10 @@ export class AppController {
     await this.realtimeGateway.emit(socketEvents.orderNew, committed.order);
     await this.realtimeGateway.emit(socketEvents.inventoryUpdate, committed.inventory);
     await this.emitTablesUpdateSafely();
-    await this.realtimeGateway.emit(socketEvents.ghostOrderRemoved, {
-      id: committed.ghostOrder.id,
-      reason: "committed",
-      orderId: committed.order.id,
-    });
+    await this.realtimeGateway.emit(
+      socketEvents.ghostOrderRemoved,
+      this.ghostRemovalPayload(committed.ghostOrder, "committed", committed.order.id),
+    );
     this.auditLogService.log("ghost_order.committed", {
       targetId: committed.ghostOrder.id,
       details: {
@@ -2908,6 +2958,36 @@ export class AppController {
       await this.realtimeGateway.emit(socketEvents.orderNew, reviewed.order);
     }
     return reviewed;
+  }
+
+  @Post("order-drafts/:id/payment-verified")
+  @Roles("admin", "waiter")
+  @RequiresModule("public_takeaway")
+  async verifyOrderDraftPayment(
+    @Param("id") id: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() payload: { reference?: string },
+  ): Promise<{ order: Order }> {
+    const staffId = request.user?.sub;
+    if (!staffId) {
+      throw new UnauthorizedException("Missing staff identity");
+    }
+    let parsed;
+    try {
+      parsed = orderPaymentVerificationRequestSchema.parse(payload ?? {});
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : "Invalid payment payload");
+    }
+    try {
+      const order = await this.appRepository.markPublicTakeawayPaymentVerified({
+        orderId: id,
+        staffId,
+        reference: parsed.reference,
+      });
+      return { order };
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : "Payment verification failed");
+    }
   }
 
   @Patch("orders/:id/items/:orderItemId")
@@ -3625,6 +3705,23 @@ export class AppController {
       return reservation;
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : "Reservation create failed");
+    }
+  }
+
+  @Get("public/:tenantSlug/takeaway/pickup-slots")
+  @Public()
+  @RequiresModule("public_takeaway")
+  async getPublicTakeawayPickupSlots(
+    @Param("tenantSlug") tenantSlug: string,
+  ): Promise<PublicTakeawayPickupSlotsResponse> {
+    try {
+      const payload = await this.appRepository.getPublicTakeawayPickupSlots(tenantSlug);
+      return publicTakeawayPickupSlotsResponseSchema.parse(payload);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("not found")) {
+        throw new NotFoundException("Tenant not found");
+      }
+      throw new BadRequestException(error instanceof Error ? error.message : "Pickup slots fetch failed");
     }
   }
 
