@@ -55,6 +55,7 @@ export default function FranksItemCard({
   takeawayEnabled,
   customizable = false,
   orientation = 'tile',
+  showCategory = false,
 }: {
   item: PublicMenuItem;
   appearance: MenuAppearance;
@@ -66,6 +67,8 @@ export default function FranksItemCard({
   /** Item exposes options or removable ingredients → the CTA opens the sheet. */
   customizable?: boolean;
   orientation?: 'row' | 'tile';
+  /** Row-only: show the category eyebrow (the grid enables it for mixed views). */
+  showCategory?: boolean;
 }) {
   const imageSrc = resolveFranksItemImage(item);
   const imageAlt = item.imageAlt ?? item.name;
@@ -100,13 +103,19 @@ export default function FranksItemCard({
   const addButton: ReactNode = !takeawayEnabled ? (
     <span className="text-[11px] font-black uppercase tracking-[0.14em] text-black/45">Solo tavolo</span>
   ) : quickAdd ? (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <div
+      className={
+        orientation === 'row'
+          ? 'flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-stretch sm:justify-start'
+          : 'flex flex-wrap items-center gap-x-3 gap-y-1'
+      }
+    >
       {customizable && (
         <button
           type="button"
           onClick={onCustomize}
           disabled={item.isSoldOut}
-          className={`text-xs text-black/55 underline underline-offset-2 transition-colors hover:text-[#11110f] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+          className={`text-xs text-black/55 underline underline-offset-2 transition-colors hover:text-[#11110f] disabled:cursor-not-allowed disabled:opacity-40 ${orientation === 'row' ? 'sm:w-full sm:justify-center' : ''} ${FOCUS_RING}`}
         >
           Personalizza
         </button>
@@ -116,7 +125,7 @@ export default function FranksItemCard({
         onClick={onQuickAdd}
         disabled={item.isSoldOut}
         aria-label={`${addButtonLabel} ${item.name}`}
-        className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+        className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${orientation === 'row' ? 'sm:w-full sm:justify-center' : ''} ${FOCUS_RING}`}
       >
         <span>{addButtonLabel}</span>
         <span className="grid h-8 w-8 place-items-center border-l border-white/30 bg-white/10">
@@ -130,7 +139,7 @@ export default function FranksItemCard({
       onClick={onCustomize}
       disabled={item.isSoldOut}
       aria-label={`Scegli opzioni ${item.name}`}
-      className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+      className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${orientation === 'row' ? 'sm:w-full sm:justify-center' : ''} ${FOCUS_RING}`}
     >
       <span>Scegli opzioni</span>
       <span className="grid h-8 w-8 place-items-center border-l border-white/30 bg-white/10">
@@ -143,7 +152,7 @@ export default function FranksItemCard({
       onClick={onQuickAdd}
       disabled={item.isSoldOut}
       aria-label={`Aggiungi ${item.name}`}
-      className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+      className={`fr-press flex flex-none items-center gap-2 border-2 border-[#11110f] bg-[#11110f] py-1.5 pl-4 pr-1.5 text-sm font-black uppercase tracking-wide text-white transition-colors hover:bg-[#fbda1b] hover:text-[#11110f] active:translate-x-[2px] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-40 ${orientation === 'row' ? 'sm:w-full sm:justify-center' : ''} ${FOCUS_RING}`}
     >
       <span>Aggiungi</span>
       <span className="grid h-8 w-8 place-items-center border-l border-white/30 bg-white/10">
@@ -153,39 +162,50 @@ export default function FranksItemCard({
   );
 
   if (orientation === 'row') {
+    // Airy editorial row: generous vertical rhythm, a readable description
+    // measure, and the price + CTA in a dedicated rail (stacked row on
+    // mobile, right column from sm up) instead of competing with the title.
     return (
-      <article className="flex flex-wrap items-start gap-x-4 gap-y-3 border-b-2 border-[#11110f] py-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <button
-              type="button"
-              onClick={openDetail}
-              aria-label={detailAriaLabel}
-              className={`text-left ${FOCUS_RING}`}
+      <article className="flex flex-col gap-4 border-b-2 border-[#11110f] py-6 sm:grid sm:grid-cols-[minmax(0,1fr)_176px] sm:items-start sm:gap-x-8">
+        <div className="min-w-0">
+          {showCategory && (
+            <p className="mb-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-black/50">
+              {item.category}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={openDetail}
+            aria-label={detailAriaLabel}
+            className={`text-left ${FOCUS_RING}`}
+          >
+            <h3
+              className="display text-[26px] font-black uppercase leading-[1.05] tracking-[-0.02em] sm:text-[28px]"
+              style={{ color: appearance.ink }}
             >
-              <h3
-                className="display text-2xl font-black uppercase leading-none tracking-[-0.02em]"
-                style={{ color: appearance.ink }}
-              >
-                {item.name}
-              </h3>
-            </button>
-            {appearance.showPrices && (
-              <span className="text-sm font-black tabular-nums" style={{ color: appearance.ink }}>
-                {priceLabel}
-              </span>
-            )}
-          </div>
+              {item.name}
+            </h3>
+          </button>
           {description && (
-            <p className="mt-1.5 text-sm leading-5 text-black/55">{description}</p>
+            <p className="mt-2 max-w-[58ch] text-[15px] leading-6 text-black/70">{description}</p>
           )}
           {badgeTone && (
-            <div className="mt-2">
+            <div className="mt-3">
               <InlineBadge label={badgeLabel} tone={badgeTone} appearance={appearance} />
             </div>
           )}
         </div>
-        {addButton}
+        <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-stretch sm:gap-2">
+          {appearance.showPrices && (
+            <span
+              className="text-right text-base font-black tabular-nums sm:text-lg"
+              style={{ color: appearance.ink }}
+            >
+              {priceLabel}
+            </span>
+          )}
+          {addButton}
+        </div>
       </article>
     );
   }

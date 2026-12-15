@@ -26,6 +26,10 @@ export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions
   const items: PublicMenuItem[] = filteredItems;
   const withPhoto = items.filter((item) => resolveFranksItemImage(item));
   const withoutPhoto = items.filter((item) => !resolveFranksItemImage(item));
+  // The category eyebrow on rows only earns its space when the current view
+  // actually mixes categories ("Tutti" or a cross-category search).
+  const showRowCategory =
+    new Set(withoutPhoto.map((item) => item.categoryId ?? item.category)).size > 1;
 
   const renderCard = (item: PublicMenuItem, orientation: 'tile' | 'row') => (
     <FranksItemCard
@@ -39,6 +43,7 @@ export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions
       takeawayEnabled={actions.takeawayEnabled}
       customizable={itemIsCustomizable(item, data.menu.categoryModifierPools)}
       orientation={orientation}
+      showCategory={orientation === 'row' && showRowCategory}
     />
   );
 
@@ -72,7 +77,9 @@ export function FranksItemGrid({ data, actions }: { data: MenuShellData; actions
             </div>
           )}
           {withoutPhoto.length > 0 && (
-            <div className={`border-t-2 border-[#11110f] ${withPhoto.length > 0 ? 'mt-10' : 'mt-7'}`}>
+            <div
+              className={`mx-auto w-full max-w-5xl border-t-2 border-[#11110f] ${withPhoto.length > 0 ? 'mt-10' : 'mt-7'}`}
+            >
               {withoutPhoto.map((item) => renderCard(item, 'row'))}
             </div>
           )}

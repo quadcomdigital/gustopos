@@ -162,6 +162,21 @@ describe('Franks menu shell', () => {
     expect(screen.queryByText('Franks · Menu')).toBeNull();
   });
 
+  it('mostra l’eyebrow categoria sulle righe solo quando la vista mescola categorie', () => {
+    const dolce = item({ id: 'd1', name: 'TIRAMISU', categoryId: 'c2', category: 'Dolci' });
+    const primo = item({ id: 'p1', name: 'CARBONARA X', categoryId: 'c1', category: 'Primi' });
+    const mixed = build({ filteredItems: [dolce, primo] });
+    const { unmount } = render(<FranksMenuShell data={mixed.data} actions={mixed.actions} />);
+    // 'Dolci' exists only as the row eyebrow (the nav chips come from data.categories).
+    expect(screen.getByText('Dolci')).toBeTruthy();
+    unmount();
+
+    const single = build({ filteredItems: [primo] });
+    render(<FranksMenuShell data={single.data} actions={single.actions} />);
+    // Single category: 'Primi' appears only as the nav chip, no duplicated eyebrow.
+    expect(screen.getAllByText('Primi')).toHaveLength(1);
+  });
+
   it('non mostra lo stato ritiro e il logo resta “Meet for Smash”', () => {
     const { data, actions } = build({
       appearance: { ...BASE_APPEARANCE, tagline: 'Benvenuti da Franks' },
